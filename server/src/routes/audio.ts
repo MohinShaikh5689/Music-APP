@@ -26,7 +26,9 @@ audioRouter.get('/:videoId', async (req, res) => {
     });
 
     if (!upstream.ok || !upstream.body) {
-      res.status(502).json({ error: 'Upstream fetch failed' });
+      const body = await upstream.text().catch(() => '<no body>');
+      console.error('upstream fetch failed', videoId, upstream.status, upstream.statusText, body.slice(0, 500));
+      res.status(502).json({ error: 'Upstream fetch failed', status: upstream.status });
       return;
     }
 
