@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { getClient } from '../innertube.js';
+import { resolveAudioFormat } from '../innertube.js';
 import type { StreamResolution } from '../types.js';
 
 export const streamRouter = Router();
 
-const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+export const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 
 streamRouter.get('/:videoId', async (req, res) => {
   const { videoId } = req.params;
@@ -14,10 +14,7 @@ streamRouter.get('/:videoId', async (req, res) => {
   }
 
   try {
-    const yt = await getClient();
-    const info = await yt.music.getInfo(videoId);
-    const format = info.chooseFormat({ type: 'audio', quality: 'best' });
-    const url = await format.decipher(yt.session.player);
+    const { url, format } = await resolveAudioFormat(videoId);
 
     const resolution: StreamResolution = {
       videoId,

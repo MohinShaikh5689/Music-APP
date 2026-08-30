@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express from 'express';
+import { audioRouter } from './routes/audio.js';
 import { searchRouter } from './routes/search.js';
 import { streamRouter } from './routes/stream.js';
 
@@ -9,6 +10,7 @@ app.use(cors());
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use('/search', searchRouter);
 app.use('/stream', streamRouter);
+app.use('/audio', audioRouter);
 
 const port = Number(process.env.PORT ?? 4000);
 app.listen(port, () => {
