@@ -1,0 +1,124 @@
+name: Build iOS Dev Client
+on:
+  workflow_dispatch: # Allows you to manually trigger the build button
+
+jobs:
+  build:
+    runs-on: macos-latest # The free Mac VM
+    steps:
+      - name: 🏗 Setup Repo
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 📦 Install Dependencies
+        run: npm install
+
+      # Generates the native ios/ project from app.json (Expo "prebuild"/CNG).
+      # expo-dev-client is a plain dependency (see app.json plugins), so prebuild
+      # autolinks the dev menu/dev launcher into the native project same as any
+      # other config plugin - nothing extra needed here for that.
+      # This also runs `pod install` automatically as its final step.
+      - name: 🏗 Prebuild iOS project
+        run: npx expo prebuild --platform ios --clean
+        env:
+          CI: 1
+
+      # Text-parsing `-list`'s human-readable output previously picked the wrong
+      # scheme (only Pods/dependency targets got built, not the app itself) -
+      # this uses `-list -json` instead and matches against app.json's name
+      # (sanitized the same way Expo's iOS generator builds the scheme name -
+      # see the comment further down) so it lands on the actual app scheme
+      # rather than whatever came first.
+      - name: 🔎 Detect Xcode workspace & scheme
+        id: xcode-info
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          echo "Workspace: $WORKSPACE"
+
+          APP_NAME=$(node -p "require('./app.json').expo.name")
+          echo "Expo app name: $APP_NAME"
+
+          echo "--- xcodebuild -list -json ---"
+          xcodebuild -workspace "$WORKSPACE" -list -json | tee /tmp/schemes.json
+
+          # The generated scheme is not app.json's raw `name` - Expo's own iOS
+          # project generator (sanitizedNameForProjects in
+          # @expo/config-plugins/build/ios/utils/Xcodeproj.js) strips every
+          # non-word character from it to build the Xcode target/scheme name,
+          # so "Yonko Hub" becomes the scheme "YonkoHub". Comparing against the
+          # raw name always failed, silently fell through to "first scheme
+          # that isn't Pods", and grabbed whichever CocoaPods per-target scheme
+          # (EXConstants, React-Core, ...) happened to sort first - none of
+          # those match /pods/i either, so that library got built instead of
+          # the app, and no .app ever appeared in Products/.
+          SCHEME=$(node -e "
+            const { schemes } = require('/tmp/schemes.json').workspace;
+            const sanitize = (s) => s.replace(/[\W_]+/g, '');
+            const target = sanitize('$APP_NAME');
+            const pick = schemes.find(s => sanitize(s) === target)
+              || schemes.find(s => s === '$APP_NAME')
+              || schemes.find(s => !/pods/i.test(s))
+              || schemes[0];
+            console.log(pick);
+          ")
+
+          echo "Selected scheme: $SCHEME"
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+
+      # No Apple account, no provisioning profile, no certificate - the app is
+      # built fully unsigned. AltStore/SideStore re-sign it themselves with your
+      # free Apple ID at install time, so it must NOT be signed here.
+      #
+      # -configuration Debug (not Release): this is a dev-client build meant to
+      # connect to a local Metro server for live iteration (expo-dev-client),
+      # not a standalone production bundle. `npx expo run:ios` builds Debug by
+      # default for exactly this reason - Release would statically embed
+      # whatever JS bundle existed at build time instead of loading from Metro.
+      #
+      # Deliberately `build`, not `archive`: with signing fully disabled,
+      # `xcodebuild archive` frequently skips copying the .app into
+      # Products/Applications (that copy is normally gated on a successful sign
+      # pass), leaving an empty archive. A plain `build` with an explicit
+      # -derivedDataPath reliably produces the .app regardless of signing status.
+      - name: 👷 Build unsigned dev-client app
+        run: |
+          xcodebuild build \
+            -workspace "${{ steps.xcode-info.outputs.workspace }}" \
+            -scheme "${{ steps.xcode-info.outputs.scheme }}" \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM=""
+
+      # An .ipa is just a zip with the .app under a top-level Payload/ folder -
+      # assembled by hand since `-exportArchive` needs signing info we don't have.
+      - name: 📦 Package unsigned IPA
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products -maxdepth 2 -name "*.app" | head -n 1)
+          echo "Found app bundle: $APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app bundle found under build/DerivedData/Build/Products"
+            find build/DerivedData/Build/Products -maxdepth 3
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r build.ipa Payload
+
+      - name: 📤 Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Music-App-DevClient-IPA-Unsigned
+          path: build.ipa
