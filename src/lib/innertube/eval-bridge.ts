@@ -1,0 +1,77 @@
+import type WebView from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
+
+// YouTube's stream URLs require executing their obfuscated player JS to
+// decipher signatures/n-params. Hermes has no Function constructor/vm module
+// (dynamic code execution from a string is disabled by design), so that one
+// step is delegated to a hidden WebView, which has a real JS engine. This
+// module is the request/response bridge to that WebView.
+
+interface PendingCall {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+const pending = new Map<number, PendingCall>();
+let nextRequestId = 0;
+let webviewRef: WebView | null = null;
+let isReady = false;
+let readyWaiters: (() => void)[] = [];
+
+export function setWebViewRef(ref: WebView | null): void {
+  webviewRef = ref;
+}
+
+export function markBridgeReady(): void {
+  isReady = true;
+  readyWaiters.forEach((resolve) => resolve());
+  readyWaiters = [];
+}
+
+function waitUntilReady(): Promise<void> {
+  if (isReady) return Promise.resolve();
+  return new Promise((resolve) => readyWaiters.push(resolve));
+}
+
+export async function evalInWebView(script: string): Promise<unknown> {
+  await waitUntilReady();
+  if (!webviewRef) throw new Error('Innertube WebView bridge is not mounted');
+
+  const requestId = nextRequestId++;
+  const resultPromise = new Promise<unknown>((resolve, reject) => {
+    pending.set(requestId, { resolve, reject });
+  });
+
+  webviewRef.injectJavaScript(`
+    (function () {
+      try {
+        var result = new Function(${JSON.stringify(script)})();
+        window.ReactNativeWebView.postMessage(JSON.stringify({ requestId: ${requestId}, result: result }));
+      } catch (error) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ requestId: ${requestId}, error: String((error && error.message) || error) }));
+      }
+    })();
+    true;
+  `);
+
+  return resultPromise;
+}
+
+export function handleBridgeMessage(event: WebViewMessageEvent): void {
+  let parsed: { requestId: number; result?: unknown; error?: string };
+  try {
+    parsed = JSON.parse(event.nativeEvent.data);
+  } catch {
+    return;
+  }
+
+  const call = pending.get(parsed.requestId);
+  if (!call) return;
+  pending.delete(parsed.requestId);
+
+  if (parsed.error) {
+    call.reject(new Error(parsed.error));
+  } else {
+    call.resolve(parsed.result);
+  }
+}

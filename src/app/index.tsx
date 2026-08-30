@@ -14,7 +14,7 @@ import TrackPlayer, { State, usePlaybackState } from 'react-native-track-player'
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { searchTracks, type TrackSummary } from '@/lib/api';
+import { searchTracks, type TrackSummary } from '@/lib/music';
 import { playTrack, setupPlayer } from '@/lib/player';
 
 export default function HomeScreen() {

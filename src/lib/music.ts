@@ -1,0 +1,7 @@
+// Native: InnerTube runs directly on-device (see src/lib/innertube), so
+// every user's requests go out from their own IP - same model as InnerTune.
+// See src/lib/music.web.ts for the web build, which has no Hermes-eval
+// problem to solve but does have browser CORS to deal with, so it goes
+// through the backend server instead.
+export { searchTracks, resolveStream } from './innertube/music';
+export type { TrackSummary, StreamResolution } from './innertube/music';

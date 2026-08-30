@@ -24,13 +24,19 @@
     "react-native": "0.86.3",
     "react-native-android-widget": "^0.22.1",
     "react-native-gesture-handler": "~2.32.0",
+    "react-native-mmkv": "^4.3.2",
+    "react-native-nitro-modules": "^0.37.1",
+    "react-native-quick-base64": "^3.0.1",
+    "react-native-quick-crypto": "^1.1.7",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.0",
     "react-native-track-player": "^4.1.2",
     "react-native-web": "~0.21.0",
+    "react-native-webview": "13.16.1",
     "react-native-worklets": "0.10.1",
-    "shaka-player": "^4.16.47"
+    "shaka-player": "^4.16.47",
+    "youtubei.js": "^18.0.0"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",

@@ -1,5 +1,7 @@
+import { Platform } from 'react-native';
 import TrackPlayer, { Capability, Event } from 'react-native-track-player';
-import { resolveStream, type TrackSummary } from './api';
+import { API_BASE_URL } from './api';
+import { resolveStream, type TrackSummary } from './music';
 
 let setupPromise: Promise<void> | null = null;
 
@@ -26,7 +28,11 @@ export async function playTrack(track: TrackSummary): Promise<void> {
 
   await TrackPlayer.reset();
   await TrackPlayer.add({
-    url: stream.url,
+    // Native plays the deciphered googlevideo.com URL directly - no browser,
+    // no CORS to work around. Web still proxies through the backend, since
+    // browsers enforce CORS on the range fetches media players issue and
+    // googlevideo.com doesn't send CORS headers for arbitrary origins.
+    url: Platform.OS === 'web' ? `${API_BASE_URL}/audio/${track.videoId}` : stream.url,
     contentType: stream.mimeType,
     title: track.title,
     artist: track.artist,
