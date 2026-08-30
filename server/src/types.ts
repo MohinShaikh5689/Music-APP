@@ -1,0 +1,17 @@
+export interface TrackSummary {
+  videoId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationSeconds?: number;
+  thumbnailUrl?: string;
+}
+
+export interface StreamResolution {
+  videoId: string;
+  url: string;
+  mimeType: string;
+  bitrate: number;
+  audioSampleRate?: number;
+  approxDurationMs?: number;
+}
