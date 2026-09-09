@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -32,6 +33,8 @@ import {
 const ROW_ART_SIZE = 52;
 const MINI_ART_SIZE = 44;
 const MINI_PLAYER_HEIGHT = MINI_ART_SIZE + Spacing.two * 2;
+/** Breathing room between the mini player and the tab bar under it. */
+const MINI_PLAYER_GAP = 8;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -111,13 +114,19 @@ export default function HomeScreen() {
     }
   }, [results]);
 
-  // The tab bar sits below the home indicator, so clearing it means clearing
-  // both. Nothing reserves this space in the layout: the list is allowed to
-  // run to the bottom of the screen and scroll behind the tab bar, and only
-  // its *content* is padded so the last row can still be scrolled into view.
-  const tabClearance = safeAreaInsets.bottom + BottomTabInset;
+  // On iOS the tab bar belongs to a UITabBarController, and UIKit already
+  // reports its height (plus the home indicator) in this screen's safe area
+  // inset - so adding BottomTabInset as well counted the tab bar twice and
+  // pushed the mini player far above it. Android's tab bar is an ordinary
+  // view that the inset knows nothing about, so there it still has to be
+  // added. Nothing reserves this space in the layout: the list runs to the
+  // bottom of the screen and scrolls behind the tab bar, and only its
+  // *content* is padded so the last row can still be scrolled into view.
+  const tabClearance =
+    safeAreaInsets.bottom + (Platform.OS === 'android' ? BottomTabInset : 0);
   const listBottomPadding =
-    tabClearance + (activeTrack ? MINI_PLAYER_HEIGHT + Spacing.three : Spacing.three);
+    tabClearance +
+    (activeTrack ? MINI_PLAYER_HEIGHT + MINI_PLAYER_GAP * 2 : MINI_PLAYER_GAP);
 
   return (
     <ThemedView style={styles.container}>
@@ -228,7 +237,7 @@ export default function HomeScreen() {
       </SafeAreaView>
 
       {activeTrack && (
-        <View style={[styles.miniPlayerWrap, { bottom: tabClearance - Spacing.one }]}>
+        <View style={[styles.miniPlayerWrap, { bottom: tabClearance + MINI_PLAYER_GAP }]}>
           <GlassSurface style={styles.miniPlayer}>
           <Pressable
             onPress={() => setPlayerVisible(true)}
