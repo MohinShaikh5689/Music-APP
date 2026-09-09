@@ -14,6 +14,13 @@ export interface TrackSummary {
   thumbnailUrl?: string;
 }
 
+export interface AlbumSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;

@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { getClient } from '../innertube.js';
-import { toTrackSummary } from '../mapping.js';
-import type { TrackSummary } from '../types.js';
+import { artistAlbums, artistTracks } from '../mapping.js';
 
 export const artistRouter = Router();
 
@@ -18,19 +17,13 @@ artistRouter.get('/:artistId', async (req, res) => {
   try {
     const yt = await getClient();
     const artist = await yt.music.getArtist(artistId);
-    // The page is a list of shelves; the plain MusicShelf is "Top songs",
-    // while the carousels hold albums, videos and playlists.
-    const shelf = artist.sections?.find((section) => section.type === 'MusicShelf') as
-      | { contents?: any[] }
-      | undefined;
-    const tracks: TrackSummary[] = (shelf?.contents ?? [])
-      .filter((item) => item.id && item.title)
-      .map(toTrackSummary);
+    const [tracks] = await Promise.all([artistTracks(yt, artistId)]);
 
     res.json({
       id: artistId,
       name: artist.header?.title?.text ?? '',
       tracks,
+      albums: artistAlbums(artist),
     });
   } catch (err) {
     console.error('artist lookup failed', artistId, err);
