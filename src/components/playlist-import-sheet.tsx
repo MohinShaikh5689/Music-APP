@@ -54,6 +54,7 @@ interface Progress {
   done: number;
   total: number;
   missed: number;
+  note?: string;
 }
 
 /**
@@ -103,8 +104,16 @@ export function PlaylistImportSheet({
     try {
       // Written out so the loop below can tell the two apart by their shape:
       // a YouTube track carries an id, a Spotify one carries only names.
-      const source: { name: string; imageUrl?: string; tracks: (TrackSummary | SpotifyTrack)[] } =
-        youtubeId ? await getYouTubePlaylist(youtubeId) : await fetchSpotifyPlaylist(spotifyId!);
+      const source: {
+        name: string;
+        imageUrl?: string;
+        note?: string;
+        tracks: (TrackSummary | SpotifyTrack)[];
+      } = youtubeId
+        ? await getYouTubePlaylist(youtubeId)
+        : await fetchSpotifyPlaylist(spotifyId!, (loaded, total) =>
+            setProgress({ phase: 'reading', name: 'Spotify', done: loaded, total, missed: 0 })
+          );
       if (!source.tracks.length) throw new Error('That playlist looks empty');
 
       const playlist = await createPlaylist(source.name, userId);
@@ -143,7 +152,14 @@ export function PlaylistImportSheet({
       }
 
       playlist.trackCount = total - missed;
-      setDone({ phase: 'saving', name: source.name, done: total, total, missed });
+      setDone({
+        phase: 'saving',
+        name: source.name,
+        done: total,
+        total,
+        missed,
+        note: source.note,
+      });
       setProgress(null);
       setLink('');
       onImported(playlist);

@@ -2,9 +2,10 @@
 //
 // Without any setup: the player Spotify serves for embedding carries a track
 // list as JSON in the page, which is all this import wants - titles and
-// artists to search YouTube Music with. That page holds fifty tracks and no
-// more, and it is somebody else's page, so it can change shape without
-// warning. Every step of that read is guarded and failure is a sentence.
+// artists to search YouTube Music with. That page stops somewhere around a
+// hundred tracks - fifty on one playlist I checked, ninety-eight on another -
+// and it is somebody else's page, so it can change shape without warning.
+// Every step of that read is guarded and failure is a sentence.
 //
 // With a client id and secret, from an app registered at
 // developer.spotify.com: the official Web API, which pages through a playlist
@@ -28,6 +29,8 @@ export interface SpotifyPlaylist {
   name: string;
   imageUrl?: string;
   tracks: SpotifyTrack[];
+  /** Set when the read was cut short, with the reason to show the user. */
+  note?: string;
 }
 
 /** Accepts a link, a spotify: URI, or a bare id. */
@@ -39,16 +42,39 @@ export function parsePlaylistId(input: string): string | null {
 }
 
 /**
- * Uses the API when there are credentials for it, and the embed page
- * otherwise - which is why an import can quietly stop at fifty songs.
+ * The API reads a playlist of any length but needs credentials, and Spotify
+ * now requires the account those credentials belong to to have Premium. When
+ * that is missing the embed page is still there, so the import falls back to
+ * it rather than failing - with a note, because it holds only the first
+ * hundred or so songs.
  */
 export async function fetchSpotifyPlaylist(
   playlistId: string,
   onProgress?: (loaded: number, total: number) => void
 ): Promise<SpotifyPlaylist> {
   const credentials = getSpotifyCredentials();
-  if (credentials) return fetchViaApi(playlistId, credentials, onProgress);
-  return fetchViaEmbed(playlistId);
+  if (!credentials) return fetchViaEmbed(playlistId);
+
+  try {
+    return await fetchViaApi(playlistId, credentials, onProgress);
+  } catch (err) {
+    if (!(err instanceof PremiumRequiredError)) throw err;
+    const playlist = await fetchViaEmbed(playlistId);
+    return { ...playlist, note: err.message };
+  }
+}
+
+/**
+ * Spotify's answer to an app whose owner is on a free account. Its own words
+ * are "Active premium subscription required for the owner of the app".
+ */
+class PremiumRequiredError extends Error {
+  constructor() {
+    super(
+      'Spotify only allows API access to apps owned by a Premium account, so this read ' +
+        'came from the public page instead - the first hundred songs or so.'
+    );
+  }
 }
 
 async function fetchViaEmbed(playlistId: string): Promise<SpotifyPlaylist> {
@@ -164,6 +190,7 @@ async function fetchViaApi(
     `https://api.spotify.com/v1/playlists/${playlistId}?fields=name,images`,
     { headers: auth }
   );
+  if (details.status === 403) throw new PremiumRequiredError();
   if (!details.ok) {
     throw new Error(
       details.status === 404
@@ -183,6 +210,7 @@ async function fetchViaApi(
         `&fields=total,items(track(name,duration_ms,artists(name)))`,
       { headers: auth }
     );
+    if (page.status === 403) throw new PremiumRequiredError();
     if (!page.ok) throw new Error(`Spotify answered ${page.status} reading the songs`);
     const body = await page.json();
     total = body.total ?? 0;
