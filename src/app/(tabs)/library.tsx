@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthPanel } from '@/components/auth-panel';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { SpotifyImportSheet } from '@/components/spotify-import-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -24,6 +25,7 @@ export default function LibraryScreen() {
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +110,22 @@ export default function LibraryScreen() {
         <ThemedText type="small" themeColor="textSecondary" style={styles.account}>
           {session.user.email}
         </ThemedText>
+
+        <Pressable
+          onPress={() => setImporting(true)}
+          style={({ pressed }) => [
+            styles.importRow,
+            { backgroundColor: theme.backgroundElement },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'square.and.arrow.down', android: 'download', web: 'download' }}
+            size={18}
+            tintColor={theme.text}
+            fallback={<ThemedText>↓</ThemedText>}
+          />
+          <ThemedText type="smallBold">Import from Spotify</ThemedText>
+        </Pressable>
 
         <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
           <TextInput
@@ -199,6 +217,13 @@ export default function LibraryScreen() {
         />
       </SafeAreaView>
 
+      <SpotifyImportSheet
+        visible={importing}
+        onClose={() => setImporting(false)}
+        userId={userId}
+        onImported={(playlist) => setPlaylists((current) => [playlist, ...(current ?? [])])}
+      />
+
       <MiniPlayer />
     </ThemedView>
   );
@@ -233,6 +258,14 @@ const styles = StyleSheet.create({
   },
   account: {
     marginTop: -Spacing.two,
+  },
+  importRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    height: 44,
   },
   newRow: {
     flexDirection: 'row',
