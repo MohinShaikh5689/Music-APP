@@ -2,7 +2,17 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthPanel } from '@/components/auth-panel';
@@ -28,6 +38,8 @@ export default function LibraryScreen() {
   const [importing, setImporting] = useState(false);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
   const userId = session?.user.id;
@@ -65,6 +77,7 @@ export default function LibraryScreen() {
       const playlist = await createPlaylist(trimmed, userId);
       setPlaylists((current) => [playlist, ...(current ?? [])]);
       setName('');
+      setNaming(false);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the playlist');
@@ -98,62 +111,47 @@ export default function LibraryScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <View style={styles.header}>
           <ThemedText style={styles.title}>Library</ThemedText>
-          <Pressable
-            onPress={() => signOut().catch(() => {})}
-            hitSlop={10}
-            style={({ pressed }) => pressed && styles.pressed}>
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Sign out
-            </ThemedText>
-          </Pressable>
-        </View>
-        <ThemedText type="small" themeColor="textSecondary" style={styles.account}>
-          {session.user.email}
-        </ThemedText>
 
-        <Pressable
-          onPress={() => setImporting(true)}
-          style={({ pressed }) => [
-            styles.importRow,
-            { backgroundColor: theme.backgroundElement },
-            pressed && styles.pressed,
-          ]}>
-          <SymbolView
-            name={{ ios: 'square.and.arrow.down', android: 'download', web: 'download' }}
-            size={18}
-            tintColor={theme.text}
-            fallback={<ThemedText>↓</ThemedText>}
-          />
-          <ThemedText type="smallBold">Import a playlist</ThemedText>
-        </Pressable>
-
-        <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            onSubmitEditing={onCreate}
-            placeholder="New playlist"
-            placeholderTextColor={theme.textSecondary}
-            returnKeyType="done"
-            style={[styles.input, { color: theme.text }]}
-          />
-          <Pressable
-            onPress={onCreate}
-            disabled={!name.trim() || creating}
-            hitSlop={10}
-            accessibilityLabel="Create playlist"
-            style={({ pressed }) => pressed && styles.pressed}>
-            {creating ? (
-              <ActivityIndicator size="small" color={theme.text} />
-            ) : (
+          <View style={styles.headerButtons}>
+            <Pressable
+              onPress={() => {
+                setName('');
+                setNaming(true);
+              }}
+              hitSlop={10}
+              accessibilityLabel="New playlist"
+              style={({ pressed }) => [
+                styles.circle,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
               <SymbolView
                 name={{ ios: 'plus', android: 'add', web: 'add' }}
                 size={20}
-                tintColor={name.trim() ? theme.accent : theme.textSecondary}
+                tintColor={theme.text}
                 fallback={<ThemedText>+</ThemedText>}
               />
-            )}
-          </Pressable>
+            </Pressable>
+
+            {/* Everything that is not making a playlist lives behind this:
+                importing one, and signing out. */}
+            <Pressable
+              onPress={() => setMenuOpen(true)}
+              hitSlop={10}
+              accessibilityLabel="More"
+              style={({ pressed }) => [
+                styles.circle,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              <SymbolView
+                name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                size={20}
+                tintColor={theme.text}
+                fallback={<ThemedText>···</ThemedText>}
+              />
+            </Pressable>
+          </View>
         </View>
 
         {error ? (
@@ -217,6 +215,100 @@ export default function LibraryScreen() {
         />
       </SafeAreaView>
 
+      <Modal
+        visible={menuOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={styles.scrim} onPress={() => setMenuOpen(false)} />
+        <View style={styles.menuWrap} pointerEvents="box-none">
+          <ThemedView style={styles.menu}>
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                setImporting(true);
+              }}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'square.and.arrow.down', android: 'download', web: 'download' }}
+                size={20}
+                tintColor={theme.text}
+                fallback={<ThemedText>↓</ThemedText>}
+              />
+              <ThemedText style={styles.menuLabel}>Import a playlist</ThemedText>
+            </Pressable>
+
+            <View style={[styles.menuRule, { backgroundColor: theme.backgroundSelected }]} />
+
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                signOut().catch(() => {});
+              }}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}>
+              <SymbolView
+                name={{
+                  ios: 'rectangle.portrait.and.arrow.right',
+                  android: 'logout',
+                  web: 'logout',
+                }}
+                size={20}
+                tintColor={theme.danger}
+                fallback={<ThemedText style={{ color: theme.danger }}>→</ThemedText>}
+              />
+              <ThemedText style={[styles.menuLabel, { color: theme.danger }]}>Sign out</ThemedText>
+            </Pressable>
+          </ThemedView>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={naming}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setNaming(false)}>
+        <Pressable style={styles.scrim} onPress={() => setNaming(false)} />
+        <KeyboardAvoidingView
+          style={styles.dialogWrap}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          pointerEvents="box-none">
+          <ThemedView style={styles.dialog}>
+            <ThemedText style={styles.dialogTitle}>New playlist</ThemedText>
+            <TextInput
+              value={name}
+              onChangeText={setName}
+              onSubmitEditing={onCreate}
+              autoFocus
+              placeholder="Name"
+              placeholderTextColor={theme.textSecondary}
+              returnKeyType="done"
+              style={[
+                styles.dialogInput,
+                { backgroundColor: theme.backgroundElement, color: theme.text },
+              ]}
+            />
+            <View style={styles.dialogButtons}>
+              <Pressable onPress={() => setNaming(false)} hitSlop={10}>
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  Cancel
+                </ThemedText>
+              </Pressable>
+              <Pressable onPress={onCreate} disabled={!name.trim() || creating} hitSlop={10}>
+                {creating ? (
+                  <ActivityIndicator size="small" color={theme.accent} />
+                ) : (
+                  <ThemedText
+                    type="smallBold"
+                    style={{ color: name.trim() ? theme.accent : theme.textSecondary }}>
+                    Create
+                  </ThemedText>
+                )}
+              </Pressable>
+            </View>
+          </ThemedView>
+        </KeyboardAvoidingView>
+      </Modal>
+
       <PlaylistImportSheet
         visible={importing}
         onClose={() => setImporting(false)}
@@ -245,6 +337,82 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  headerButtons: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  circle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#00000080',
+  },
+  menuWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
+  menu: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: Spacing.three,
+    overflow: 'hidden',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  menuRule: {
+    height: StyleSheet.hairlineWidth,
+  },
+  menuLabel: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '500',
+  },
+  dialogWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  dialogTitle: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+  },
+  dialogInput: {
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    height: 44,
+    fontSize: 16,
+  },
+  dialogButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: Spacing.four,
+    paddingTop: Spacing.one,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -255,30 +423,6 @@ const styles = StyleSheet.create({
     lineHeight: 40,
     fontWeight: '700',
     paddingTop: Spacing.two,
-  },
-  account: {
-    marginTop: -Spacing.two,
-  },
-  importRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Spacing.two + 2,
-    paddingHorizontal: Spacing.three,
-    height: 44,
-  },
-  newRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Spacing.two + 2,
-    paddingHorizontal: Spacing.three,
-    height: 44,
-  },
-  input: {
-    flex: 1,
-    fontSize: 17,
-    height: '100%',
   },
   errorBanner: {
     borderRadius: Spacing.two,
