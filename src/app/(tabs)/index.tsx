@@ -304,16 +304,33 @@ export default function HomeScreen() {
                     onPress={() =>
                       router.push({
                         pathname: '/playlist/[id]',
-                        params: { id: playlist.id, name: playlist.name },
+                        params: {
+                          id: playlist.id,
+                          name: playlist.name,
+                          imageUrl: playlist.imageUrl ?? '',
+                        },
                       })
                     }
-                    style={({ pressed }) => [
-                      styles.card,
-                      styles.playlistCard,
-                      { backgroundColor: theme.backgroundElement },
-                      pressed && styles.pressed,
-                    ]}>
-                    <ThemedText style={styles.playlistName} numberOfLines={3}>
+                    style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+                    {playlist.imageUrl ? (
+                      <Image
+                        source={{ uri: playlist.imageUrl }}
+                        contentFit="cover"
+                        style={[styles.art, { backgroundColor: theme.backgroundElement }]}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.art,
+                          styles.playlistCard,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}>
+                        <ThemedText style={styles.playlistName} numberOfLines={3}>
+                          {playlist.name}
+                        </ThemedText>
+                      </View>
+                    )}
+                    <ThemedText type="small" numberOfLines={2} style={styles.cardTitle}>
                       {playlist.name}
                     </ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
@@ -453,8 +470,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   playlistCard: {
-    height: CARD,
-    borderRadius: Spacing.two,
     padding: Spacing.three,
     justifyContent: 'flex-end',
   },
