@@ -6,6 +6,7 @@ export {
   searchArtists,
   getArtist,
   getHomeFeed,
+  getYouTubePlaylist,
   getYouTubePlaylistTracks,
   getAlbumTracks,
   resolveStream,

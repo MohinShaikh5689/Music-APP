@@ -193,16 +193,27 @@ export async function getHomeFeed(): Promise<HomeShelf[]> {
 }
 
 /**
- * The songs on one of YouTube's own playlists, for the home page's cards.
- * Named for its source to keep it apart from the user's playlists, which live
- * in Supabase.
+ * One of YouTube's own playlists. Named for its source to keep it apart from
+ * the user's playlists, which live in Supabase.
  */
-export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+export async function getYouTubePlaylist(playlistId: string): Promise<{
+  name: string;
+  imageUrl?: string;
+  tracks: TrackSummary[];
+}> {
   const yt = await getClient();
   const playlist = await yt.music.getPlaylist(playlistId);
-  return ((playlist as any).items ?? (playlist as any).contents ?? [])
-    .filter((item: any) => item?.id && item?.title)
-    .map(toTrackSummary);
+  return {
+    name: (playlist as any).header?.title?.text ?? 'YouTube playlist',
+    imageUrl: largestThumbnail((playlist as any).header),
+    tracks: ((playlist as any).items ?? (playlist as any).contents ?? [])
+      .filter((item: any) => item?.id && item?.title)
+      .map(toTrackSummary),
+  };
+}
+
+export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+  return (await getYouTubePlaylist(playlistId)).tracks;
 }
 
 /**

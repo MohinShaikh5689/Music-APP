@@ -102,11 +102,16 @@ export async function getHomeFeed(): Promise<HomeShelf[]> {
   return data.shelves;
 }
 
-export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+export async function getYouTubePlaylist(
+  playlistId: string
+): Promise<{ name: string; imageUrl?: string; tracks: TrackSummary[] }> {
   const res = await fetch(`${API_BASE_URL}/playlist/${encodeURIComponent(playlistId)}`);
   if (!res.ok) throw new Error(`Playlist lookup failed with status ${res.status}`);
-  const data = (await res.json()) as { tracks: TrackSummary[] };
-  return data.tracks;
+  return (await res.json()) as { name: string; imageUrl?: string; tracks: TrackSummary[] };
+}
+
+export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+  return (await getYouTubePlaylist(playlistId)).tracks;
 }
 
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
