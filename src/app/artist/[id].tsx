@@ -26,8 +26,10 @@ import { playTrack } from '@/lib/player';
 
 /** Until the file loads and reports its own shape. */
 const WIDE_HERO_ASPECT = 16 / 9;
-/** How strongly the artwork's colour shows through at the top of the page. */
-const TINT_OPACITY = 0.85;
+/** The share of the picture that dissolves into the page's colour. */
+const DISSOLVE = 0.45;
+/** How far the colour carries down the page before it reaches the background. */
+const TINT_HEIGHT = 560;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -58,6 +60,7 @@ export default function ArtistPage() {
   // square, so the placeholder ratio depends on which one is in hand.
   const [heroAspect, setHeroAspect] = useState(WIDE_HERO_ASPECT);
   const [tint, setTint] = useState<string | null>(null);
+  const [heroHeight, setHeroHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -137,21 +140,6 @@ export default function ArtistPage() {
 
   return (
     <ThemedView style={styles.container}>
-      {/* One gradient over the whole screen rather than a panel under the
-          header: the artwork's own colour at the top, thinning out to the app
-          background by the bottom of the page. The ramp is flipped because it
-          is drawn strongest at its bottom edge. */}
-      {tint ? (
-        <View style={styles.tint} pointerEvents="none">
-          <Image
-            source={{ uri: FULL_FADE_GRADIENT_URI }}
-            contentFit="fill"
-            tintColor={tint}
-            style={styles.tintRamp}
-          />
-        </View>
-      ) : null}
-
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
@@ -160,10 +148,36 @@ export default function ArtistPage() {
             source={{ uri: heroUri }}
             contentFit="contain"
             style={[styles.hero, { aspectRatio: heroAspect }]}
+            onLayout={({ nativeEvent }) => setHeroHeight(nativeEvent.layout.height)}
             onLoad={({ source }) => {
               if (source?.width && source?.height) setHeroAspect(source.width / source.height);
             }}
           />
+        ) : null}
+
+        {/* The picture dissolves into the artwork's own colour, and that
+            colour is what the page carries on with - so there is no edge
+            between the two, and no second panel. Drawn after the picture so
+            it lands on top of it, and before the content so the content
+            lands on top of both. */}
+        {tint && heroHeight ? (
+          <>
+            <Image
+              source={{ uri: FULL_FADE_GRADIENT_URI }}
+              contentFit="fill"
+              tintColor={tint}
+              style={[
+                styles.dissolve,
+                { top: heroHeight * (1 - DISSOLVE), height: heroHeight * DISSOLVE },
+              ]}
+            />
+            <Image
+              source={{ uri: FULL_FADE_GRADIENT_URI }}
+              contentFit="fill"
+              tintColor={tint}
+              style={[styles.pageTint, { top: heroHeight }]}
+            />
+          </>
         ) : null}
 
         <View style={styles.body}>
@@ -420,18 +434,17 @@ const styles = StyleSheet.create({
   hero: {
     width: '100%',
   },
-  tint: {
+  dissolve: {
     position: 'absolute',
-    top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
-    opacity: TINT_OPACITY,
   },
-  tintRamp: {
-    flex: 1,
-    // The ramp is drawn strongest at its bottom edge; the page wants it
-    // strongest at the top.
+  pageTint: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: TINT_HEIGHT,
+    // Full colour where the picture left off, thinning out down the page.
     transform: [{ scaleY: -1 }],
   },
   content: {
