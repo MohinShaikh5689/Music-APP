@@ -5,8 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ArtworkBackdrop } from '@/components/artwork-backdrop';
-import { FadingHero } from '@/components/fading-hero';
+import { FadingHero, HeroColorWash } from '@/components/fading-hero';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -26,6 +25,8 @@ import { playTrack } from '@/lib/player';
 
 /** Until the file loads: the header image is 1557x648, covers are square. */
 const WIDE_HERO_ASPECT = 1557 / 648;
+/** How far the picture's colours carry on down the page before it goes dark. */
+const WASH_HEIGHT = 420;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -51,6 +52,7 @@ export default function ArtistPage() {
     tracks: TrackSummary[];
   } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [heroHeight, setHeroHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -116,14 +118,18 @@ export default function ArtistPage() {
 
   return (
     <ThemedView style={styles.container}>
-      {/* A blurred wash of the header art, so the page below the hero carries
-          the artist's colour instead of dropping to flat black. */}
-      <ArtworkBackdrop uri={heroUri} />
-
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-        <FadingHero uri={heroUri} fallbackAspect={detail?.heroUrl ? WIDE_HERO_ASPECT : 1} />
+        {/* Behind the header and the controls under it, and drawn first so
+            both sit on top of it. */}
+        <HeroColorWash uri={heroUri} top={heroHeight} height={WASH_HEIGHT} />
+
+        <FadingHero
+          uri={heroUri}
+          fallbackAspect={detail?.heroUrl ? WIDE_HERO_ASPECT : 1}
+          onHeightChange={setHeroHeight}
+        />
 
         <View style={styles.body}>
           <ThemedText style={styles.name} numberOfLines={2}>
