@@ -8,12 +8,21 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getYouTubePlaylist, searchTracks, type TrackSummary } from '@/lib/music';
 import {
-  addTrackToPlaylist,
+  addTracksToPlaylist,
   createPlaylist,
   setPlaylistImage,
   type Playlist,
 } from '@/lib/playlists';
-import { fetchSpotifyPlaylist, parsePlaylistId, type SpotifyTrack } from '@/lib/spotify';
+import {
+  fetchSpotifyPlaylist,
+  getSpotifyCredentials,
+  parsePlaylistId,
+  setSpotifyCredentials,
+  type SpotifyTrack,
+} from '@/lib/spotify';
+
+/** Rows written per request while saving an import. */
+const SAVE_CHUNK = 100;
 
 /** YouTube's own links, in the shapes people actually paste. */
 function parseYouTubePlaylistId(input: string): string | null {
@@ -30,6 +39,7 @@ interface PlaylistImportSheetProps {
 }
 
 interface Progress {
+  phase: 'reading' | 'matching' | 'saving';
   name: string;
   done: number;
   total: number;
@@ -56,6 +66,18 @@ export function PlaylistImportSheet({
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Progress | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  const [clientId, setClientId] = useState(getSpotifyCredentials()?.clientId ?? '');
+  const [clientSecret, setClientSecret] = useState(getSpotifyCredentials()?.clientSecret ?? '');
+  const [keysSaved, setKeysSaved] = useState(!!getSpotifyCredentials());
+
+  const saveKeys = useCallback(() => {
+    const id = clientId.trim();
+    const secret = clientSecret.trim();
+    setSpotifyCredentials(id && secret ? { clientId: id, clientSecret: secret } : null);
+    setKeysSaved(!!(id && secret));
+    setShowKeys(false);
+  }, [clientId, clientSecret]);
 
   const run = useCallback(async () => {
     if (!userId) return;
@@ -85,24 +107,33 @@ export function PlaylistImportSheet({
 
       let missed = 0;
       const total = source.tracks.length;
+      const found: TrackSummary[] = [];
+
       for (const [index, wanted] of source.tracks.entries()) {
-        setProgress({ name: source.name, done: index, total, missed });
+        setProgress({ phase: 'matching', name: source.name, done: index, total, missed });
         try {
           // A YouTube track is already the thing to save - it has an id here.
           // A Spotify one is a title and an artist to go looking for.
-          const found =
+          const match =
             'videoId' in wanted
               ? wanted
               : (await searchTracks(`${wanted.title} ${wanted.artist}`.trim()))[0];
-          if (found) await addTrackToPlaylist(playlist.id, found);
+          if (match) found.push(match);
           else missed++;
         } catch {
           missed++;
         }
       }
 
+      // Saved in blocks rather than a row at a time: a few hundred round
+      // trips would be most of the wait on a long playlist.
+      setProgress({ phase: 'saving', name: source.name, done: found.length, total, missed });
+      for (let offset = 0; offset < found.length; offset += SAVE_CHUNK) {
+        await addTracksToPlaylist(playlist.id, found.slice(offset, offset + SAVE_CHUNK), offset);
+      }
+
       playlist.trackCount = total - missed;
-      setDone({ name: source.name, done: total, total, missed });
+      setDone({ phase: 'saving', name: source.name, done: total, total, missed });
       setProgress(null);
       setLink('');
       onImported(playlist);
@@ -168,7 +199,11 @@ export function PlaylistImportSheet({
           <View style={styles.status}>
             <ActivityIndicator size="small" color={theme.text} />
             <ThemedText type="small" themeColor="textSecondary">
-              {progress.name}: matching {progress.done + 1} of {progress.total}
+              {progress.phase === 'reading'
+                ? `Reading ${progress.name}: ${progress.done} of ${progress.total}`
+                : progress.phase === 'saving'
+                  ? `Saving ${progress.done} songs`
+                  : `${progress.name}: matching ${progress.done + 1} of ${progress.total}`}
             </ThemedText>
           </View>
         ) : null}
@@ -179,6 +214,62 @@ export function PlaylistImportSheet({
               ? `Added ${done.total - done.missed} of ${done.total}. ${done.missed} could not be found.`
               : `Added all ${done.total} songs.`}
           </ThemedText>
+        ) : null}
+
+        {/* Spotify's embed page carries fifty songs and no more. Its API has
+            no such limit, but wants an app of your own to ask with. */}
+        <Pressable
+          onPress={() => setShowKeys((value) => !value)}
+          hitSlop={8}
+          style={({ pressed }) => pressed && styles.pressed}>
+          <ThemedText type="small" style={{ color: theme.accent }}>
+            {keysSaved
+              ? 'Spotify keys saved - whole playlists, any length'
+              : 'Spotify playlists stop at 50 songs. Fix that'}
+          </ThemedText>
+        </Pressable>
+
+        {showKeys ? (
+          <View style={styles.keys}>
+            <ThemedText type="small" themeColor="textSecondary">
+              Make an app at developer.spotify.com/dashboard, then paste its client ID and secret
+              here. They stay on this device and only read public catalogue data - they give nothing
+              access to your Spotify account.
+            </ThemedText>
+            <TextInput
+              value={clientId}
+              onChangeText={setClientId}
+              placeholder="Client ID"
+              placeholderTextColor={theme.textSecondary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                { backgroundColor: theme.backgroundElement, color: theme.text },
+              ]}
+            />
+            <TextInput
+              value={clientSecret}
+              onChangeText={setClientSecret}
+              placeholder="Client secret"
+              placeholderTextColor={theme.textSecondary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              style={[
+                styles.input,
+                { backgroundColor: theme.backgroundElement, color: theme.text },
+              ]}
+            />
+            <Pressable
+              onPress={saveKeys}
+              hitSlop={8}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                {clientId.trim() && clientSecret.trim() ? 'Save keys' : 'Clear keys'}
+              </ThemedText>
+            </Pressable>
+          </View>
         ) : null}
 
         <Pressable
@@ -236,6 +327,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     height: 44,
     fontSize: 16,
+  },
+  keys: {
+    gap: Spacing.two,
+    paddingBottom: Spacing.one,
   },
   status: {
     flexDirection: 'row',
