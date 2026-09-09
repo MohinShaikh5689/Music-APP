@@ -79,7 +79,10 @@ export default function HomeScreen() {
     setError(null);
     setDiagnostic(null);
     try {
-      await playTrack(track, setDiagnostic);
+      await playTrack(track, (message) => {
+        console.log('Playback diagnostic:', message);
+        setDiagnostic(message);
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Playback failed');
     } finally {

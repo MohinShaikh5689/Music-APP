@@ -56,7 +56,10 @@ export async function playTrack(
     url = stream.url;
   }
 
-  onDiagnostic?.(`playing via: ${url}`);
+  // data: playlists are tens of KB of base64 - don't dump that into the UI.
+  onDiagnostic?.(
+    `playing via: ${url.startsWith('data:') ? `${url.slice(0, 60)}… (${url.length} chars)` : url}`
+  );
 
   await TrackPlayer.reset();
   await TrackPlayer.add({
