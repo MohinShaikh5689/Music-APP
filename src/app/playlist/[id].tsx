@@ -6,7 +6,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -408,7 +410,11 @@ export default function PlaylistPage() {
         transparent
         onRequestClose={() => setEditingImage(false)}>
         <Pressable style={styles.scrim} onPress={() => setEditingImage(false)} />
-        <View style={styles.dialogWrap} pointerEvents="box-none">
+        {/* Centred, so the keyboard would otherwise sit on top of the field. */}
+        <KeyboardAvoidingView
+          style={styles.dialogWrap}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          pointerEvents="box-none">
           <ThemedView style={styles.dialog}>
             <ThemedText style={styles.dialogTitle}>Cover image</ThemedText>
             {/* A link, not an upload: there is no storage bucket behind this. */}
@@ -452,7 +458,7 @@ export default function PlaylistPage() {
               </Pressable>
             </View>
           </ThemedView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <MiniPlayer hasTabBar={false} />
