@@ -161,7 +161,9 @@ export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenPro
                       onPress={() => setOpenAlbum(item)}
                       style={({ pressed }) => [styles.albumCard, pressed && styles.pressed]}>
                       <Image
-                        source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                        source={{
+                          uri: artworkUrl(item.thumbnailUrl ?? artist?.thumbnailUrl, THUMB_ART_PX),
+                        }}
                         contentFit="cover"
                         style={styles.albumArt}
                       />

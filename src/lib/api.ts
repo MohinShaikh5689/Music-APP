@@ -32,6 +32,8 @@ export interface AlbumSummary {
 
 export interface ArtistDetail {
   name: string;
+  heroUrl?: string;
+  description?: string;
   tracks: TrackSummary[];
   albums: AlbumSummary[];
 }

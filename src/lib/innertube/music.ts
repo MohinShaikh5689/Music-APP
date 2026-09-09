@@ -27,6 +27,9 @@ export interface AlbumSummary {
 
 export interface ArtistDetail {
   name: string;
+  /** Wide header image (up to 1557x648), for the artist page hero. */
+  heroUrl?: string;
+  description?: string;
   tracks: TrackSummary[];
   albums: AlbumSummary[];
 }
@@ -40,6 +43,21 @@ export interface StreamResolution {
   approxDurationMs?: number;
 }
 
+/**
+ * Nodes expose their images as either `thumbnails` or a singular `thumbnail`
+ * array, and the lists are not consistently ordered (artist search returns
+ * 120px then 60px), so pick the widest rather than trusting the last.
+ */
+function largestThumbnail(node: any): string | undefined {
+  const list = Array.isArray(node?.thumbnails)
+    ? node.thumbnails
+    : Array.isArray(node?.thumbnail)
+      ? node.thumbnail
+      : (node?.thumbnail?.contents ?? []);
+  if (!Array.isArray(list) || !list.length) return undefined;
+  return [...list].sort((a, b) => (b?.width ?? 0) - (a?.width ?? 0))[0]?.url;
+}
+
 /** Song search results and an artist's top songs are the same node shape. */
 function toTrackSummary(item: any): TrackSummary {
   return {
@@ -48,7 +66,7 @@ function toTrackSummary(item: any): TrackSummary {
     artist: item.artists?.map((a: { name: string }) => a.name).join(', ') ?? 'Unknown artist',
     album: item.album?.name,
     durationSeconds: item.duration?.seconds,
-    thumbnailUrl: item.thumbnails?.at(-1)?.url,
+    thumbnailUrl: largestThumbnail(item),
   };
 }
 
@@ -71,7 +89,7 @@ export async function searchArtists(query: string): Promise<ArtistSummary[]> {
       id: item.id!,
       name: item.name!,
       subtitle: item.subtitle?.text,
-      thumbnailUrl: item.thumbnails?.at(-1)?.url,
+      thumbnailUrl: largestThumbnail(item),
     }));
 }
 
@@ -113,12 +131,20 @@ export async function getArtist(artistId: string): Promise<ArtistDetail> {
         id: item.id,
         title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
         subtitle: item.subtitle?.text,
-        thumbnailUrl: item.thumbnails?.at(-1)?.url,
+        // These nodes expose `thumbnail`, not `thumbnails`; reading the latter
+        // left every album cover blank.
+        thumbnailUrl: largestThumbnail(item),
       });
     }
   }
 
-  return { name: artist.header?.title?.text ?? '', tracks, albums };
+  return {
+    name: artist.header?.title?.text ?? '',
+    heroUrl: largestThumbnail(artist.header),
+    description: (artist.header as any)?.description?.text,
+    tracks,
+    albums,
+  };
 }
 
 /**
@@ -131,7 +157,7 @@ export async function getAlbumTracks(
 ): Promise<TrackSummary[]> {
   const yt = await getClient();
   const album = await yt.music.getAlbum(albumId);
-  const cover = context.thumbnailUrl ?? (album.header as any)?.thumbnail?.contents?.at(-1)?.url;
+  const cover = context.thumbnailUrl ?? largestThumbnail(album.header);
 
   return ((album as any).contents ?? [])
     .filter((item: any) => item?.id && item?.title)
@@ -142,7 +168,7 @@ export async function getAlbumTracks(
         context.artist ??
         'Unknown artist',
       album: album.header?.title?.text,
-      thumbnailUrl: item.thumbnails?.at(-1)?.url ?? cover,
+      thumbnailUrl: largestThumbnail(item) ?? cover,
     }));
 }
 
