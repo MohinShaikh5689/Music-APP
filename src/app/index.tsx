@@ -22,6 +22,9 @@ import { formatDuration } from '@/lib/format-duration';
 import { searchTracks, type TrackSummary } from '@/lib/music';
 import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
 
+const ROW_ART_SIZE = 52;
+const MINI_ART_SIZE = 44;
+
 export default function HomeScreen() {
   const theme = useTheme();
   const [query, setQuery] = useState('');
@@ -30,7 +33,6 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [activeTrack, setActiveTrack] = useState<TrackSummary | null>(null);
   const [buffering, setBuffering] = useState(false);
-  const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [playerVisible, setPlayerVisible] = useState(false);
   const playbackState = usePlaybackState();
   const isPlaying = playbackState.state === State.Playing;
@@ -62,8 +64,7 @@ export default function HomeScreen() {
     setLoading(true);
     setError(null);
     try {
-      const tracks = await searchTracks(trimmed);
-      setResults(tracks);
+      setResults(await searchTracks(trimmed));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
     } finally {
@@ -75,16 +76,12 @@ export default function HomeScreen() {
     setActiveTrack(track);
     setBuffering(true);
     setError(null);
-    setDiagnostic(null);
     // Warm the full-size artwork while the stream resolves, so opening the
     // now playing screen isn't the moment a ~400KB download starts.
     const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
     if (fullArt) Image.prefetch(fullArt).catch(() => {});
     try {
-      await playTrack(track, (message) => {
-        console.log('Playback diagnostic:', message);
-        setDiagnostic(message);
-      });
+      await playTrack(track, (message) => console.log('Playback diagnostic:', message));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Playback failed');
     } finally {
@@ -92,26 +89,15 @@ export default function HomeScreen() {
     }
   }, []);
 
-  const togglePlayPause = useCallback(async () => {
-    await togglePlayback();
-  }, []);
-
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <View style={styles.header}>
-          <ThemedText type="title" style={styles.title}>
-            Music
-          </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            Search anything, play it instantly
-          </ThemedText>
-        </View>
+        <ThemedText style={styles.title}>Search</ThemedText>
 
         <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
           <SymbolView
             name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={18}
+            size={17}
             tintColor={theme.textSecondary}
             fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
           />
@@ -119,12 +105,31 @@ export default function HomeScreen() {
             value={query}
             onChangeText={setQuery}
             onSubmitEditing={runSearch}
-            placeholder="Search songs, artists…"
+            placeholder="Songs, artists"
             placeholderTextColor={theme.textSecondary}
             returnKeyType="search"
+            clearButtonMode="never"
             style={[styles.input, { color: theme.text }]}
           />
-          {loading && <ActivityIndicator size="small" color={theme.accent} />}
+          {loading ? (
+            <ActivityIndicator size="small" color={theme.textSecondary} />
+          ) : query.length > 0 ? (
+            <Pressable
+              onPress={() => setQuery('')}
+              hitSlop={10}
+              accessibilityLabel="Clear search">
+              <SymbolView
+                name={{
+                  ios: 'xmark.circle.fill',
+                  android: 'cancel',
+                  web: 'cancel',
+                }}
+                size={17}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
+              />
+            </Pressable>
+          ) : null}
         </View>
 
         {displayedError && (
@@ -135,20 +140,15 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {diagnostic && (
-          <View style={[styles.errorBanner, { backgroundColor: theme.accent + '1A' }]}>
-            <ThemedText type="small" style={{ color: theme.accent }} selectable>
-              {diagnostic}
-            </ThemedText>
-          </View>
-        )}
-
         <FlatList
           data={results}
           keyExtractor={(item) => item.videoId}
           style={styles.list}
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
+          ItemSeparatorComponent={() => (
+            <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
+          )}
           ListEmptyComponent={
             !loading ? (
               <View style={styles.emptyState}>
@@ -164,11 +164,7 @@ export default function HomeScreen() {
             return (
               <Pressable
                 onPress={() => onSelectTrack(item)}
-                style={({ pressed }) => [
-                  styles.row,
-                  isActive && { backgroundColor: theme.backgroundSelected },
-                  pressed && styles.rowPressed,
-                ]}>
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                 {item.thumbnailUrl ? (
                   <Image
                     source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
@@ -180,13 +176,13 @@ export default function HomeScreen() {
                 )}
                 <View style={styles.rowText}>
                   <ThemedText
-                    type="smallBold"
                     numberOfLines={1}
+                    style={styles.rowTitle}
                     themeColor={isActive ? 'accent' : 'text'}>
                     {item.title}
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {item.artist}
+                    {item.album ? `${item.artist} · ${item.album}` : item.artist}
                   </ThemedText>
                 </View>
                 {duration && (
@@ -203,20 +199,22 @@ export default function HomeScreen() {
           <Pressable
             onPress={() => setPlayerVisible(true)}
             accessibilityLabel="Open now playing"
-            style={[styles.nowPlaying, { backgroundColor: theme.backgroundElement }]}>
+            style={({ pressed }) => [
+              styles.miniPlayer,
+              { backgroundColor: theme.backgroundElement },
+              pressed && styles.pressed,
+            ]}>
             {activeTrack.thumbnailUrl ? (
               <Image
                 source={{ uri: artworkUrl(activeTrack.thumbnailUrl, THUMB_ART_PX) }}
                 contentFit="cover"
-                style={styles.nowPlayingArt}
+                style={styles.miniArt}
               />
             ) : (
-              <View
-                style={[styles.nowPlayingArt, { backgroundColor: theme.backgroundSelected }]}
-              />
+              <View style={[styles.miniArt, { backgroundColor: theme.backgroundSelected }]} />
             )}
             <View style={styles.rowText}>
-              <ThemedText type="smallBold" numberOfLines={1}>
+              <ThemedText numberOfLines={1} style={styles.miniTitle}>
                 {activeTrack.title}
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
@@ -224,11 +222,12 @@ export default function HomeScreen() {
               </ThemedText>
             </View>
             <Pressable
-              onPress={togglePlayPause}
+              onPress={() => togglePlayback().catch(() => {})}
+              hitSlop={12}
               accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-              style={[styles.playButton, { backgroundColor: theme.accent }]}>
+              style={({ pressed }) => [styles.miniButton, pressed && styles.pressed]}>
               {buffering ? (
-                <ActivityIndicator size="small" color={theme.accentText} />
+                <ActivityIndicator size="small" color={theme.text} />
               ) : (
                 <SymbolView
                   name={{
@@ -236,13 +235,9 @@ export default function HomeScreen() {
                     android: isPlaying ? 'pause' : 'play_arrow',
                     web: isPlaying ? 'pause' : 'play_arrow',
                   }}
-                  size={18}
-                  tintColor={theme.accentText}
-                  fallback={
-                    <ThemedText style={{ color: theme.accentText }}>
-                      {isPlaying ? '❚❚' : '▶'}
-                    </ThemedText>
-                  }
+                  size={24}
+                  tintColor={theme.text}
+                  fallback={<ThemedText>{isPlaying ? '❚❚' : '▶'}</ThemedText>}
                 />
               )}
             </Pressable>
@@ -261,32 +256,30 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.two,
+    paddingBottom: BottomTabInset + Spacing.two,
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
   },
-  header: {
-    gap: Spacing.half,
-    paddingTop: Spacing.two,
-  },
   title: {
-    fontSize: 34,
+    fontSize: 32,
     lineHeight: 40,
+    fontWeight: '700',
+    paddingTop: Spacing.two,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-    borderRadius: 999,
-    paddingHorizontal: Spacing.three,
-    height: 46,
+    borderRadius: Spacing.two + 2,
+    paddingHorizontal: Spacing.two + 2,
+    height: 40,
   },
   input: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 17,
     height: '100%',
   },
   errorBanner: {
@@ -298,8 +291,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   listContent: {
-    gap: Spacing.half,
     paddingBottom: Spacing.two,
+  },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    // Inset so the rule starts under the text, not under the artwork.
+    marginLeft: ROW_ART_SIZE + Spacing.three,
   },
   emptyState: {
     paddingTop: Spacing.six,
@@ -309,43 +306,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
-    borderRadius: Spacing.two,
-    padding: Spacing.two,
+    paddingVertical: Spacing.two,
   },
-  rowPressed: {
+  pressed: {
     opacity: 0.6,
   },
   thumbnail: {
-    width: 52,
-    height: 52,
-    borderRadius: Spacing.two,
+    width: ROW_ART_SIZE,
+    height: ROW_ART_SIZE,
+    borderRadius: Spacing.one + 2,
   },
   rowText: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
-  nowPlaying: {
+  rowTitle: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '500',
+  },
+  miniPlayer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
-    borderRadius: Spacing.four,
-    paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.two,
+    borderRadius: Spacing.three,
+    padding: Spacing.two,
     shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
   },
-  nowPlayingArt: {
-    width: 44,
-    height: 44,
-    borderRadius: Spacing.two,
+  miniArt: {
+    width: MINI_ART_SIZE,
+    height: MINI_ART_SIZE,
+    borderRadius: Spacing.one + 2,
   },
-  playButton: {
+  miniTitle: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  miniButton: {
     width: 40,
     height: 40,
-    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

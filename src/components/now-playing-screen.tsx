@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -11,14 +11,20 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import TrackPlayer, { State, useActiveTrack, usePlaybackState, useProgress } from 'react-native-track-player';
+import TrackPlayer, {
+  State,
+  useActiveTrack,
+  usePlaybackState,
+  useProgress,
+} from 'react-native-track-player';
 
-import { SeekBar } from '@/components/seek-bar';
+import { Slider } from '@/components/slider';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import { formatDuration } from '@/lib/format-duration';
 import { togglePlayback } from '@/lib/player';
 
 const SKIP_SECONDS = 10;
@@ -35,13 +41,19 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
 
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const [volume, setVolume] = useState(1);
+
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
-  const errorMessage =
-    playbackState.state === State.Error ? playbackState.error.message : null;
+  const errorMessage = playbackState.state === State.Error ? playbackState.error.message : null;
 
-  // The queue holds a single track, so there is nothing to skip *to*; ±15s is
-  // the honest equivalent and is what the controls actually do.
+  useEffect(() => {
+    if (visible) TrackPlayer.getVolume().then(setVolume).catch(() => {});
+  }, [visible]);
+
+  // The queue holds a single track, so there is nothing to skip *to*; ±10s is
+  // the honest equivalent of the transport controls this is modelled on.
   const skipBy = useCallback(
     (seconds: number) => {
       const target = Math.min(
@@ -53,7 +65,13 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
     [progress.position, progress.duration]
   );
 
-  const artSize = Math.min(width - Spacing.four * 2, height * 0.42, 420);
+  const artSize = Math.min(width - Spacing.four * 2, height * 0.44, 420);
+  const fullArt = artworkUrl(track?.artwork as string | undefined, FULL_ART_PX);
+  const thumbArt = artworkUrl(track?.artwork as string | undefined, THUMB_ART_PX);
+
+  const shownPosition =
+    scrubRatio != null ? scrubRatio * progress.duration : progress.position;
+  const remaining = Math.max(progress.duration - shownPosition, 0);
 
   return (
     <Modal
@@ -67,35 +85,36 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
       onRequestClose={onClose}
       onDismiss={onClose}>
       <ThemedView style={styles.container}>
+        {/* Ambient wash from the artwork, as music players tend to do. The
+            scrim is the theme background rather than a fixed dark colour, so
+            text stays readable in either theme. */}
+        {thumbArt && (
+          <>
+            <Image
+              source={{ uri: thumbArt }}
+              blurRadius={64}
+              contentFit="cover"
+              style={StyleSheet.absoluteFill}
+            />
+            <View
+              style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.86 }]}
+            />
+          </>
+        )}
+
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
-          <View style={styles.header}>
-            <Pressable
-              onPress={onClose}
-              hitSlop={12}
-              accessibilityLabel="Close now playing"
-              style={({ pressed }) => pressed && styles.pressed}>
-              <SymbolView
-                name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
-                size={22}
-                tintColor={theme.textSecondary}
-                fallback={<ThemedText themeColor="textSecondary">▾</ThemedText>}
-              />
-            </Pressable>
-            <ThemedText type="small" themeColor="textSecondary">
-              Now Playing
-            </ThemedText>
-            {/* Keeps the label centred against the close button. */}
-            <View style={styles.headerSpacer} />
-          </View>
+          <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
+            <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
+          </Pressable>
 
           <View style={styles.artworkArea}>
-            {track?.artwork ? (
+            {fullArt ? (
               <Image
-                source={{ uri: artworkUrl(track.artwork as string, FULL_ART_PX) }}
+                source={{ uri: fullArt }}
                 // The list/mini-bar rendition is already on disk, so it paints
                 // immediately and the full-size image (~400KB) fades in over
                 // it rather than leaving the screen blank while it downloads.
-                placeholder={{ uri: artworkUrl(track.artwork as string, THUMB_ART_PX) }}
+                placeholder={{ uri: thumbArt }}
                 placeholderContentFit="cover"
                 contentFit="cover"
                 transition={200}
@@ -112,50 +131,55 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
           </View>
 
           <View style={styles.meta}>
-            <ThemedText type="title" numberOfLines={2} style={styles.trackTitle}>
+            <ThemedText style={styles.trackTitle} numberOfLines={1}>
               {track?.title ?? 'Nothing playing'}
             </ThemedText>
-            <ThemedText themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={styles.trackArtist} themeColor="accent" numberOfLines={1}>
               {track?.artist ?? ''}
             </ThemedText>
-            {track?.album ? (
-              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                {track.album}
-              </ThemedText>
-            ) : null}
           </View>
 
-          <SeekBar
-            position={progress.position}
-            duration={progress.duration}
-            buffered={progress.buffered}
-            onSeek={(seconds) => TrackPlayer.seekTo(seconds).catch(() => {})}
-          />
+          <View style={styles.progressBlock}>
+            <Slider
+              value={progress.duration > 0 ? progress.position / progress.duration : 0}
+              buffered={progress.duration > 0 ? progress.buffered / progress.duration : 0}
+              disabled={progress.duration <= 0}
+              onDrag={setScrubRatio}
+              onComplete={(ratio) =>
+                TrackPlayer.seekTo(ratio * progress.duration).catch(() => {})
+              }
+            />
+            <View style={styles.timeRow}>
+              <ThemedText type="small" themeColor="textSecondary">
+                {formatDuration(shownPosition) ?? '0:00'}
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                -{formatDuration(remaining) ?? '0:00'}
+              </ThemedText>
+            </View>
+          </View>
 
           <View style={styles.controls}>
             <Pressable
               onPress={() => skipBy(-SKIP_SECONDS)}
-              hitSlop={12}
+              hitSlop={16}
               accessibilityLabel={`Back ${SKIP_SECONDS} seconds`}
               style={({ pressed }) => pressed && styles.pressed}>
               <SymbolView
                 name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
-                size={32}
+                size={36}
                 tintColor={theme.text}
-                fallback={<ThemedText type="title">↺</ThemedText>}
+                fallback={<ThemedText style={styles.glyphFallback}>↺</ThemedText>}
               />
             </Pressable>
 
             <Pressable
               onPress={() => togglePlayback().catch(() => {})}
+              hitSlop={16}
               accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-              style={({ pressed }) => [
-                styles.playButton,
-                { backgroundColor: theme.accent },
-                pressed && styles.pressed,
-              ]}>
+              style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}>
               {isBusy ? (
-                <ActivityIndicator color={theme.accentText} />
+                <ActivityIndicator color={theme.text} />
               ) : (
                 <SymbolView
                   name={{
@@ -163,12 +187,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                     android: isPlaying ? 'pause' : 'play_arrow',
                     web: isPlaying ? 'pause' : 'play_arrow',
                   }}
-                  size={30}
-                  tintColor={theme.accentText}
+                  size={52}
+                  tintColor={theme.text}
                   fallback={
-                    <ThemedText type="title" style={{ color: theme.accentText }}>
-                      {isPlaying ? '❚❚' : '▶'}
-                    </ThemedText>
+                    <ThemedText style={styles.glyphFallback}>{isPlaying ? '❚❚' : '▶'}</ThemedText>
                   }
                 />
               )}
@@ -176,16 +198,45 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
             <Pressable
               onPress={() => skipBy(SKIP_SECONDS)}
-              hitSlop={12}
+              hitSlop={16}
               accessibilityLabel={`Forward ${SKIP_SECONDS} seconds`}
               style={({ pressed }) => pressed && styles.pressed}>
               <SymbolView
                 name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
-                size={32}
+                size={36}
                 tintColor={theme.text}
-                fallback={<ThemedText type="title">↻</ThemedText>}
+                fallback={<ThemedText style={styles.glyphFallback}>↻</ThemedText>}
               />
             </Pressable>
+          </View>
+
+          {/* Player volume, not system volume - that is all the playback
+              library exposes, so the slider only attenuates our own output. */}
+          <View style={styles.volumeRow}>
+            <SymbolView
+              name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
+              size={14}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText type="small" themeColor="textSecondary">🔈</ThemedText>}
+            />
+            <View style={styles.volumeSlider}>
+              <Slider
+                value={volume}
+                onDrag={(ratio) => {
+                  if (ratio != null) setVolume(ratio);
+                }}
+                onComplete={(ratio) => {
+                  setVolume(ratio);
+                  TrackPlayer.setVolume(ratio).catch(() => {});
+                }}
+              />
+            </View>
+            <SymbolView
+              name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
+              size={14}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText type="small" themeColor="textSecondary">🔊</ThemedText>}
+            />
           </View>
 
           {errorMessage && (
@@ -208,19 +259,17 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: Spacing.three,
-  },
-  headerSpacer: {
-    width: 22,
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 5,
+    borderRadius: 2.5,
+    opacity: 0.5,
+    marginTop: Spacing.two,
   },
   artworkArea: {
     flex: 1,
@@ -228,36 +277,62 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   artwork: {
-    borderRadius: Spacing.four,
+    borderRadius: Spacing.three,
     shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 12,
+    shadowOpacity: 0.35,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 14,
   },
   meta: {
-    gap: Spacing.one,
+    gap: 2,
+    paddingBottom: Spacing.two,
   },
   trackTitle: {
-    fontSize: 26,
-    lineHeight: 32,
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+  },
+  trackArtist: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '500',
+  },
+  progressBlock: {
+    paddingTop: Spacing.two,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: -Spacing.one,
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.five,
-    paddingBottom: Spacing.three,
+    justifyContent: 'space-evenly',
+    paddingVertical: Spacing.four,
   },
   playButton: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 60,
+    height: 60,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  glyphFallback: {
+    fontSize: 28,
+    fontWeight: '700',
+  },
   pressed: {
-    opacity: 0.6,
+    opacity: 0.5,
+  },
+  volumeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingBottom: Spacing.four,
+  },
+  volumeSlider: {
+    flex: 1,
   },
   errorBanner: {
     borderRadius: Spacing.two,
