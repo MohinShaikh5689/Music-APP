@@ -185,7 +185,8 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
 export async function addTracksToPlaylist(
   playlistId: string,
   tracks: TrackSummary[],
-  startPosition: number
+  /** Where this block starts in the playlist, counted in songs, not positions. */
+  startIndex: number
 ): Promise<void> {
   if (!tracks.length) return;
   const { error } = await supabase.from(PLAYLIST_TRACKS_TABLE).upsert(
@@ -197,7 +198,10 @@ export async function addTracksToPlaylist(
       album: track.album ?? null,
       duration_seconds: track.durationSeconds ?? null,
       thumbnail_url: track.thumbnailUrl ?? null,
-      position: startPosition + (index + 1) * 1000,
+      // Numbered from the block's place in the whole playlist. Adding the
+      // block's offset to positions that already restart at 1000 per block
+      // made the blocks overlap, which shuffled the order.
+      position: (startIndex + index + 1) * 1000,
     })),
     { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
   );
