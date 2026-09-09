@@ -1,5 +1,19 @@
 import type { AlbumSummary, TrackSummary } from './types.js';
 
+/**
+ * Nodes expose their images as either `thumbnails` or a singular `thumbnail`
+ * array, and the lists are not consistently ordered, so pick the widest.
+ */
+export function largestThumbnail(node: any): string | undefined {
+  const list = Array.isArray(node?.thumbnails)
+    ? node.thumbnails
+    : Array.isArray(node?.thumbnail)
+      ? node.thumbnail
+      : (node?.thumbnail?.contents ?? []);
+  if (!Array.isArray(list) || !list.length) return undefined;
+  return [...list].sort((a, b) => (b?.width ?? 0) - (a?.width ?? 0))[0]?.url;
+}
+
 /** Shared by song search and an artist's top songs, which return the same node. */
 export function toTrackSummary(item: any): TrackSummary {
   return {
@@ -8,7 +22,7 @@ export function toTrackSummary(item: any): TrackSummary {
     artist: item.artists?.map((a: { name: string }) => a.name).join(', ') ?? 'Unknown artist',
     album: item.album?.name,
     durationSeconds: item.duration?.seconds,
-    thumbnailUrl: item.thumbnails?.at(-1)?.url,
+    thumbnailUrl: largestThumbnail(item),
   };
 }
 
@@ -48,7 +62,9 @@ export function artistAlbums(artist: any): AlbumSummary[] {
         id: item.id,
         title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
         subtitle: item.subtitle?.text,
-        thumbnailUrl: item.thumbnails?.at(-1)?.url,
+        // Album carousel nodes expose `thumbnail`, not `thumbnails`; reading
+        // the latter left every album cover blank.
+        thumbnailUrl: largestThumbnail(item),
       });
     }
   }
@@ -63,10 +79,7 @@ export function albumTracks(
   album: any,
   context: { artist?: string; thumbnailUrl?: string }
 ): TrackSummary[] {
-  const cover =
-    context.thumbnailUrl ??
-    album.header?.thumbnail?.contents?.at(-1)?.url ??
-    album.header?.thumbnails?.at(-1)?.url;
+  const cover = context.thumbnailUrl ?? largestThumbnail(album.header);
 
   return (album.contents ?? album.items ?? [])
     .filter((item: any) => item?.id && item?.title)
@@ -77,6 +90,6 @@ export function albumTracks(
         context.artist ??
         'Unknown artist',
       album: typeof album.header?.title?.text === 'string' ? album.header.title.text : undefined,
-      thumbnailUrl: item.thumbnails?.at(-1)?.url ?? cover,
+      thumbnailUrl: largestThumbnail(item) ?? cover,
     }));
 }

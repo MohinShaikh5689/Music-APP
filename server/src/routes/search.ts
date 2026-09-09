@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getClient } from '../innertube.js';
-import { toTrackSummary } from '../mapping.js';
+import { largestThumbnail, toTrackSummary } from '../mapping.js';
 import type { ArtistSummary, TrackSummary } from '../types.js';
 
 export const searchRouter = Router();
@@ -46,7 +46,7 @@ searchRouter.get('/artists', async (req, res) => {
         id: item.id!,
         name: item.name!,
         subtitle: item.subtitle?.text,
-        thumbnailUrl: item.thumbnails?.at(-1)?.url,
+        thumbnailUrl: largestThumbnail(item),
       }));
     res.json({ artists });
   } catch (err) {

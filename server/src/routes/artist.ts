@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getClient } from '../innertube.js';
-import { artistAlbums, artistTracks } from '../mapping.js';
+import { artistAlbums, artistTracks, largestThumbnail } from '../mapping.js';
 
 export const artistRouter = Router();
 
@@ -22,6 +22,8 @@ artistRouter.get('/:artistId', async (req, res) => {
     res.json({
       id: artistId,
       name: artist.header?.title?.text ?? '',
+      heroUrl: largestThumbnail(artist.header),
+      description: (artist.header as any)?.description?.text,
       tracks,
       albums: artistAlbums(artist),
     });
