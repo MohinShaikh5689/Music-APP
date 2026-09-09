@@ -2,7 +2,9 @@ import { Image } from 'expo-image';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -94,103 +96,108 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <Pressable style={styles.scrim} onPress={onClose} />
-      <ThemedView style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
-        <View style={styles.grabber} />
+      {/* Lifted clear of the keyboard, which arrives exactly where this sits. */}
+      <KeyboardAvoidingView
+        style={styles.fill}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <Pressable style={styles.scrim} onPress={onClose} />
+        <ThemedView style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+          <View style={styles.grabber} />
 
-        <View style={styles.header}>
-          <ThemedText style={styles.title}>Add to playlist</ThemedText>
-          <Pressable onPress={onClose} hitSlop={10}>
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Done
+          <View style={styles.header}>
+            <ThemedText style={styles.title}>Add to playlist</ThemedText>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                Done
+              </ThemedText>
+            </Pressable>
+          </View>
+
+          {track ? (
+            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+              {track.title} · {track.artist}
             </ThemedText>
-          </Pressable>
-        </View>
+          ) : null}
 
-        {track ? (
-          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-            {track.title} · {track.artist}
-          </ThemedText>
-        ) : null}
-
-        {!session ? (
-          <AuthPanel />
-        ) : (
-          <>
-            <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
-              <TextInput
-                value={name}
-                onChangeText={setName}
-                onSubmitEditing={onCreate}
-                placeholder="New playlist"
-                placeholderTextColor={theme.textSecondary}
-                returnKeyType="done"
-                style={[styles.input, { color: theme.text }]}
-              />
-              <Pressable onPress={onCreate} disabled={!name.trim()} hitSlop={10}>
-                <ThemedText
-                  type="smallBold"
-                  style={{ color: name.trim() ? theme.accent : theme.textSecondary }}>
-                  Create
-                </ThemedText>
-              </Pressable>
-            </View>
-
-            {error ? (
-              <ThemedText type="small" style={{ color: theme.danger }}>
-                {error}
-              </ThemedText>
-            ) : saved ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                Added to {saved}
-              </ThemedText>
-            ) : null}
-
-            {!playlists ? (
-              <ActivityIndicator color={theme.text} style={styles.loader} />
-            ) : (
-              <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
-                {playlists.length === 0 ? (
-                  <ThemedText themeColor="textSecondary" style={styles.empty}>
-                    No playlists yet
+          {!session ? (
+            <AuthPanel />
+          ) : (
+            <>
+              <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
+                <TextInput
+                  value={name}
+                  onChangeText={setName}
+                  onSubmitEditing={onCreate}
+                  placeholder="New playlist"
+                  placeholderTextColor={theme.textSecondary}
+                  returnKeyType="done"
+                  style={[styles.input, { color: theme.text }]}
+                />
+                <Pressable onPress={onCreate} disabled={!name.trim()} hitSlop={10}>
+                  <ThemedText
+                    type="smallBold"
+                    style={{ color: name.trim() ? theme.accent : theme.textSecondary }}>
+                    Create
                   </ThemedText>
-                ) : (
-                  playlists.map((playlist) => (
-                    <Pressable
-                      key={playlist.id}
-                      onPress={() => add(playlist)}
-                      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                      {playlist.imageUrl ? (
-                        <Image
-                          source={{ uri: playlist.imageUrl }}
-                          contentFit="cover"
-                          style={styles.cover}
-                        />
-                      ) : (
-                        <View
-                          style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
-                        />
-                      )}
-                      <ThemedText style={styles.rowTitle} numberOfLines={1}>
-                        {playlist.name}
-                      </ThemedText>
-                      {savingTo === playlist.id ? (
-                        <ActivityIndicator size="small" color={theme.textSecondary} />
-                      ) : (
-                        <ThemedText type="small" themeColor="textSecondary">
-                          {playlist.trackCount === 1
-                            ? '1 song'
-                            : `${playlist.trackCount ?? 0} songs`}
+                </Pressable>
+              </View>
+
+              {error ? (
+                <ThemedText type="small" style={{ color: theme.danger }}>
+                  {error}
+                </ThemedText>
+              ) : saved ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  Added to {saved}
+                </ThemedText>
+              ) : null}
+
+              {!playlists ? (
+                <ActivityIndicator color={theme.text} style={styles.loader} />
+              ) : (
+                <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+                  {playlists.length === 0 ? (
+                    <ThemedText themeColor="textSecondary" style={styles.empty}>
+                      No playlists yet
+                    </ThemedText>
+                  ) : (
+                    playlists.map((playlist) => (
+                      <Pressable
+                        key={playlist.id}
+                        onPress={() => add(playlist)}
+                        style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                        {playlist.imageUrl ? (
+                          <Image
+                            source={{ uri: playlist.imageUrl }}
+                            contentFit="cover"
+                            style={styles.cover}
+                          />
+                        ) : (
+                          <View
+                            style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
+                          />
+                        )}
+                        <ThemedText style={styles.rowTitle} numberOfLines={1}>
+                          {playlist.name}
                         </ThemedText>
-                      )}
-                    </Pressable>
-                  ))
-                )}
-              </ScrollView>
-            )}
-          </>
-        )}
-      </ThemedView>
+                        {savingTo === playlist.id ? (
+                          <ActivityIndicator size="small" color={theme.textSecondary} />
+                        ) : (
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {playlist.trackCount === 1
+                              ? '1 song'
+                              : `${playlist.trackCount ?? 0} songs`}
+                          </ThemedText>
+                        )}
+                      </Pressable>
+                    ))
+                  )}
+                </ScrollView>
+              )}
+            </>
+          )}
+        </ThemedView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -199,6 +206,9 @@ const styles = StyleSheet.create({
   scrim: {
     flex: 1,
     backgroundColor: '#00000080',
+  },
+  fill: {
+    flex: 1,
   },
   sheet: {
     maxHeight: '72%',

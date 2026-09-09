@@ -1,5 +1,15 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -155,136 +165,149 @@ export function PlaylistImportSheet({
         setError(null);
         setDone(null);
       }}>
-      <Pressable style={styles.scrim} onPress={busy ? undefined : onClose} />
-      <ThemedView style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
-        <View style={styles.grabber} />
+      {/* The sheet sits on the bottom edge, which is exactly where the
+          keyboard arrives, so it has to be lifted out of the way. */}
+      <KeyboardAvoidingView
+        style={styles.fill}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <Pressable style={styles.scrim} onPress={busy ? undefined : onClose} />
+        <ThemedView style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+          <View style={styles.grabber} />
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.sheetBody}>
+            <View style={styles.header}>
+              <ThemedText style={styles.title}>Import a playlist</ThemedText>
+              <Pressable onPress={onClose} disabled={busy} hitSlop={10}>
+                <ThemedText
+                  type="smallBold"
+                  style={{ color: busy ? theme.textSecondary : theme.accent }}>
+                  Done
+                </ThemedText>
+              </Pressable>
+            </View>
 
-        <View style={styles.header}>
-          <ThemedText style={styles.title}>Import a playlist</ThemedText>
-          <Pressable onPress={onClose} disabled={busy} hitSlop={10}>
-            <ThemedText
-              type="smallBold"
-              style={{ color: busy ? theme.textSecondary : theme.accent }}>
-              Done
-            </ThemedText>
-          </Pressable>
-        </View>
-
-        <ThemedText type="small" themeColor="textSecondary">
-          Paste a link to a public Spotify playlist. Songs are matched by name on YouTube Music, and
-          the first fifty are read.
-        </ThemedText>
-
-        <TextInput
-          value={link}
-          onChangeText={setLink}
-          onSubmitEditing={run}
-          editable={!busy}
-          placeholder="Spotify or YouTube playlist link"
-          placeholderTextColor={theme.textSecondary}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          returnKeyType="go"
-          style={[styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }]}
-        />
-
-        {error ? (
-          <ThemedText type="small" style={{ color: theme.danger }}>
-            {error}
-          </ThemedText>
-        ) : null}
-
-        {progress ? (
-          <View style={styles.status}>
-            <ActivityIndicator size="small" color={theme.text} />
             <ThemedText type="small" themeColor="textSecondary">
-              {progress.phase === 'reading'
-                ? `Reading ${progress.name}: ${progress.done} of ${progress.total}`
-                : progress.phase === 'saving'
-                  ? `Saving ${progress.done} songs`
-                  : `${progress.name}: matching ${progress.done + 1} of ${progress.total}`}
+              Paste a link to a public playlist. YouTube playlists copy across as they are; Spotify
+              ones are matched by name, which takes a while for a long one.
             </ThemedText>
-          </View>
-        ) : null}
 
-        {done ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            {done.missed
-              ? `Added ${done.total - done.missed} of ${done.total}. ${done.missed} could not be found.`
-              : `Added all ${done.total} songs.`}
-          </ThemedText>
-        ) : null}
-
-        {/* Spotify's embed page carries fifty songs and no more. Its API has
-            no such limit, but wants an app of your own to ask with. */}
-        <Pressable
-          onPress={() => setShowKeys((value) => !value)}
-          hitSlop={8}
-          style={({ pressed }) => pressed && styles.pressed}>
-          <ThemedText type="small" style={{ color: theme.accent }}>
-            {keysSaved
-              ? 'Spotify keys saved - whole playlists, any length'
-              : 'Spotify playlists stop at 50 songs. Fix that'}
-          </ThemedText>
-        </Pressable>
-
-        {showKeys ? (
-          <View style={styles.keys}>
-            <ThemedText type="small" themeColor="textSecondary">
-              Make an app at developer.spotify.com/dashboard, then paste its client ID and secret
-              here. They stay on this device and only read public catalogue data - they give nothing
-              access to your Spotify account.
-            </ThemedText>
             <TextInput
-              value={clientId}
-              onChangeText={setClientId}
-              placeholder="Client ID"
+              value={link}
+              onChangeText={setLink}
+              onSubmitEditing={run}
+              editable={!busy}
+              placeholder="Spotify or YouTube playlist link"
               placeholderTextColor={theme.textSecondary}
               autoCapitalize="none"
               autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="go"
               style={[
                 styles.input,
                 { backgroundColor: theme.backgroundElement, color: theme.text },
               ]}
             />
-            <TextInput
-              value={clientSecret}
-              onChangeText={setClientSecret}
-              placeholder="Client secret"
-              placeholderTextColor={theme.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              style={[
-                styles.input,
-                { backgroundColor: theme.backgroundElement, color: theme.text },
-              ]}
-            />
+
+            {error ? (
+              <ThemedText type="small" style={{ color: theme.danger }}>
+                {error}
+              </ThemedText>
+            ) : null}
+
+            {progress ? (
+              <View style={styles.status}>
+                <ActivityIndicator size="small" color={theme.text} />
+                <ThemedText type="small" themeColor="textSecondary">
+                  {progress.phase === 'reading'
+                    ? `Reading ${progress.name}: ${progress.done} of ${progress.total}`
+                    : progress.phase === 'saving'
+                      ? `Saving ${progress.done} songs`
+                      : `${progress.name}: matching ${progress.done + 1} of ${progress.total}`}
+                </ThemedText>
+              </View>
+            ) : null}
+
+            {done ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {done.missed
+                  ? `Added ${done.total - done.missed} of ${done.total}. ${done.missed} could not be found.`
+                  : `Added all ${done.total} songs.`}
+              </ThemedText>
+            ) : null}
+
+            {/* Spotify's embed page carries fifty songs and no more. Its API has
+                no such limit, but wants an app of your own to ask with. */}
             <Pressable
-              onPress={saveKeys}
+              onPress={() => setShowKeys((value) => !value)}
               hitSlop={8}
               style={({ pressed }) => pressed && styles.pressed}>
-              <ThemedText type="smallBold" style={{ color: theme.accent }}>
-                {clientId.trim() && clientSecret.trim() ? 'Save keys' : 'Clear keys'}
+              <ThemedText type="small" style={{ color: theme.accent }}>
+                {keysSaved
+                  ? 'Spotify keys saved - whole playlists, any length'
+                  : 'Spotify playlists stop at 50 songs. Fix that'}
               </ThemedText>
             </Pressable>
-          </View>
-        ) : null}
 
-        <Pressable
-          onPress={run}
-          disabled={busy || !link.trim()}
-          style={({ pressed }) => [
-            styles.submit,
-            { backgroundColor: theme.accent, opacity: busy || !link.trim() ? 0.5 : 1 },
-            pressed && styles.pressed,
-          ]}>
-          <ThemedText type="smallBold" style={{ color: theme.accentText }}>
-            {busy ? 'Importing' : 'Import'}
-          </ThemedText>
-        </Pressable>
-      </ThemedView>
+            {showKeys ? (
+              <View style={styles.keys}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Make an app at developer.spotify.com/dashboard, then paste its client ID and
+                  secret here. They stay on this device and only read public catalogue data - they
+                  give nothing access to your Spotify account.
+                </ThemedText>
+                <TextInput
+                  value={clientId}
+                  onChangeText={setClientId}
+                  placeholder="Client ID"
+                  placeholderTextColor={theme.textSecondary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.backgroundElement, color: theme.text },
+                  ]}
+                />
+                <TextInput
+                  value={clientSecret}
+                  onChangeText={setClientSecret}
+                  placeholder="Client secret"
+                  placeholderTextColor={theme.textSecondary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.backgroundElement, color: theme.text },
+                  ]}
+                />
+                <Pressable
+                  onPress={saveKeys}
+                  hitSlop={8}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                    {clientId.trim() && clientSecret.trim() ? 'Save keys' : 'Clear keys'}
+                  </ThemedText>
+                </Pressable>
+              </View>
+            ) : null}
+
+            <Pressable
+              onPress={run}
+              disabled={busy || !link.trim()}
+              style={({ pressed }) => [
+                styles.submit,
+                { backgroundColor: theme.accent, opacity: busy || !link.trim() ? 0.5 : 1 },
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText type="smallBold" style={{ color: theme.accentText }}>
+                {busy ? 'Importing' : 'Import'}
+              </ThemedText>
+            </Pressable>
+          </ScrollView>
+        </ThemedView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -294,7 +317,15 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#00000080',
   },
+  fill: {
+    flex: 1,
+  },
+  sheetBody: {
+    gap: Spacing.two,
+    paddingBottom: Spacing.two,
+  },
   sheet: {
+    maxHeight: '86%',
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
