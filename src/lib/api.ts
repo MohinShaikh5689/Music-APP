@@ -103,7 +103,8 @@ export async function getHomeFeed(): Promise<HomeShelf[]> {
 }
 
 export async function getYouTubePlaylist(
-  playlistId: string
+  playlistId: string,
+  _onProgress?: (loaded: number) => void
 ): Promise<{ name: string; imageUrl?: string; tracks: TrackSummary[] }> {
   const res = await fetch(`${API_BASE_URL}/playlist/${encodeURIComponent(playlistId)}`);
   if (!res.ok) throw new Error(`Playlist lookup failed with status ${res.status}`);

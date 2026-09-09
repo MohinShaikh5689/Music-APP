@@ -110,7 +110,9 @@ export function PlaylistImportSheet({
         note?: string;
         tracks: (TrackSummary | SpotifyTrack)[];
       } = youtubeId
-        ? await getYouTubePlaylist(youtubeId)
+        ? await getYouTubePlaylist(youtubeId, (loaded) =>
+            setProgress({ phase: 'reading', name: 'YouTube', done: loaded, total: 0, missed: 0 })
+          )
         : await fetchSpotifyPlaylist(spotifyId!, (loaded, total) =>
             setProgress({ phase: 'reading', name: 'Spotify', done: loaded, total, missed: 0 })
           );
@@ -237,7 +239,9 @@ export function PlaylistImportSheet({
                 <ActivityIndicator size="small" color={theme.text} />
                 <ThemedText type="small" themeColor="textSecondary">
                   {progress.phase === 'reading'
-                    ? `Reading ${progress.name}: ${progress.done} of ${progress.total}`
+                    ? `Reading ${progress.name}: ${progress.done}${
+                        progress.total ? ` of ${progress.total}` : ' songs'
+                      }`
                     : progress.phase === 'saving'
                       ? `Saving ${progress.done} songs`
                       : `${progress.name}: matching ${progress.done + 1} of ${progress.total}`}

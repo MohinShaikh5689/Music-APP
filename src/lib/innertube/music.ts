@@ -195,20 +195,44 @@ export async function getHomeFeed(): Promise<HomeShelf[]> {
 /**
  * One of YouTube's own playlists. Named for its source to keep it apart from
  * the user's playlists, which live in Supabase.
+ *
+ * YouTube hands over about a hundred songs at a time and a token for the
+ * rest, so a long playlist is several requests rather than one. The cap is
+ * there only to stop something pathological running forever.
  */
-export async function getYouTubePlaylist(playlistId: string): Promise<{
-  name: string;
-  imageUrl?: string;
-  tracks: TrackSummary[];
-}> {
+const MAX_PLAYLIST_TRACKS = 5000;
+
+export async function getYouTubePlaylist(
+  playlistId: string,
+  onProgress?: (loaded: number) => void
+): Promise<{ name: string; imageUrl?: string; tracks: TrackSummary[] }> {
   const yt = await getClient();
-  const playlist = await yt.music.getPlaylist(playlistId);
+  let page: any = await yt.music.getPlaylist(playlistId);
+  const header = page.header;
+
+  const tracks: TrackSummary[] = [];
+  const collect = (node: any) => {
+    for (const item of node?.items ?? node?.contents ?? []) {
+      if (item?.id && item?.title) tracks.push(toTrackSummary(item));
+    }
+    onProgress?.(tracks.length);
+  };
+
+  collect(page);
+  while (page?.has_continuation && tracks.length < MAX_PLAYLIST_TRACKS) {
+    try {
+      page = await page.getContinuation();
+    } catch {
+      // Keep what was read rather than losing the lot to one bad page.
+      break;
+    }
+    collect(page);
+  }
+
   return {
-    name: (playlist as any).header?.title?.text ?? 'YouTube playlist',
-    imageUrl: largestThumbnail((playlist as any).header),
-    tracks: ((playlist as any).items ?? (playlist as any).contents ?? [])
-      .filter((item: any) => item?.id && item?.title)
-      .map(toTrackSummary),
+    name: header?.title?.text ?? 'YouTube playlist',
+    imageUrl: largestThumbnail(header),
+    tracks,
   };
 }
 
