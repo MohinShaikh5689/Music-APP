@@ -14,12 +14,15 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ColorTint } from '@/components/color-tint';
+import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
 import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
@@ -53,6 +56,7 @@ export default function PlaylistPage() {
   const [savingImage, setSavingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | undefined>(undefined);
+  const [tint, setTint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -85,6 +89,18 @@ export default function PlaylistPage() {
       cancelled = true;
     };
   }, [playlistId, reloadToken]);
+
+  // The page takes its colour from the cover, so it changes with the cover.
+  useEffect(() => {
+    if (!imageUrl) return;
+    let cancelled = false;
+    averageArtworkColor(imageUrl).then((colour) => {
+      if (!cancelled) setTint(colour);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imageUrl]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -290,43 +306,41 @@ export default function PlaylistPage() {
 
   return (
     <ThemedView style={styles.container}>
+      <ColorTint tint={tint} />
+
       <View style={[styles.page, { paddingTop: insets.top + Spacing.two }]}>
         {/* Circular controls floating over the page, the way a music app's
             detail screen does it, rather than a title bar. */}
         <View style={styles.topBar}>
-          <Pressable
-            onPress={() => router.back()}
-            hitSlop={12}
-            accessibilityLabel="Back"
-            style={({ pressed }) => [
-              styles.circle,
-              { backgroundColor: theme.backgroundElement },
-              pressed && styles.pressed,
-            ]}>
-            <SymbolView
-              name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-              size={18}
-              tintColor={theme.text}
-              fallback={<ThemedText>‹</ThemedText>}
-            />
-          </Pressable>
+          <GlassSurface style={styles.glassCircle}>
+            <Pressable
+              onPress={() => router.back()}
+              hitSlop={12}
+              accessibilityLabel="Back"
+              style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                size={18}
+                tintColor={theme.text}
+                fallback={<ThemedText>‹</ThemedText>}
+              />
+            </Pressable>
+          </GlassSurface>
 
-          <Pressable
-            onPress={onDelete}
-            hitSlop={12}
-            accessibilityLabel="Delete playlist"
-            style={({ pressed }) => [
-              styles.circle,
-              { backgroundColor: theme.backgroundElement },
-              pressed && styles.pressed,
-            ]}>
-            <SymbolView
-              name={{ ios: 'trash', android: 'delete', web: 'delete' }}
-              size={18}
-              tintColor={theme.danger}
-              fallback={<ThemedText style={{ color: theme.danger }}>🗑</ThemedText>}
-            />
-          </Pressable>
+          <GlassSurface style={styles.glassCircle}>
+            <Pressable
+              onPress={onDelete}
+              hitSlop={12}
+              accessibilityLabel="Delete playlist"
+              style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'trash', android: 'delete', web: 'delete' }}
+                size={18}
+                tintColor={theme.danger}
+                fallback={<ThemedText style={{ color: theme.danger }}>🗑</ThemedText>}
+              />
+            </Pressable>
+          </GlassSurface>
         </View>
 
         <FlatList
@@ -467,6 +481,17 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glassCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  circleFill: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
