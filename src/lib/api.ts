@@ -1,5 +1,9 @@
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_MUSIC_API_URL ?? 'http://localhost:4000';
+// Hardcoded per request instead of reading EXPO_PUBLIC_MUSIC_API_URL from
+// env. Heads up: this is a free Cloudflare "quick tunnel" URL - it's random
+// and dies/changes if the cloudflared process restarts or the dev machine
+// sleeps/reboots. When that happens this needs to be updated by hand to
+// whatever new URL replaces it.
+export const API_BASE_URL = 'https://grip-guidelines-metadata-void.trycloudflare.com';
 
 export interface TrackSummary {
   videoId: string;

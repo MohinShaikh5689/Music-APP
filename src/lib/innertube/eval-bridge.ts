@@ -28,9 +28,25 @@ export function markBridgeReady(): void {
   readyWaiters = [];
 }
 
+// If the WebView never loads (crashes, gets stripped by some OEM battery
+// optimizer, etc.) callers would otherwise hang forever with no error and no
+// visible symptom beyond a stuck spinner. Time both stages out instead.
+const READY_TIMEOUT_MS = 15_000;
+const EVAL_TIMEOUT_MS = 10_000;
+
 function waitUntilReady(): Promise<void> {
   if (isReady) return Promise.resolve();
-  return new Promise((resolve) => readyWaiters.push(resolve));
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      readyWaiters = readyWaiters.filter((w) => w !== onReady);
+      reject(new Error('Innertube WebView bridge never became ready (timed out)'));
+    }, READY_TIMEOUT_MS);
+    const onReady = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    readyWaiters.push(onReady);
+  });
 }
 
 export async function evalInWebView(script: string): Promise<unknown> {
@@ -39,7 +55,20 @@ export async function evalInWebView(script: string): Promise<unknown> {
 
   const requestId = nextRequestId++;
   const resultPromise = new Promise<unknown>((resolve, reject) => {
-    pending.set(requestId, { resolve, reject });
+    const timeout = setTimeout(() => {
+      pending.delete(requestId);
+      reject(new Error('Innertube WebView eval timed out'));
+    }, EVAL_TIMEOUT_MS);
+    pending.set(requestId, {
+      resolve: (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      reject: (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      },
+    });
   });
 
   webviewRef.injectJavaScript(`

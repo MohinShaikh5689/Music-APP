@@ -37,7 +37,13 @@ export async function searchTracks(query: string): Promise<TrackSummary[]> {
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
   const yt = await getClient();
   const info = await yt.music.getInfo(videoId);
-  const format = info.chooseFormat({ type: 'audio', quality: 'best' });
+  // codec: 'mp4a' pins AAC/MP4 explicitly rather than trusting "best
+  // quality" to avoid picking Opus/WebM, which iOS's AVFoundation can't
+  // decode at all. In practice YT Music's chooseFormat({quality:'best'})
+  // has landed on AAC/itag 140 for every video tested either way, so this
+  // wasn't the cause of ios_track_unplayable - but it's cheap insurance
+  // against a video where that isn't true, so keeping it.
+  const format = info.chooseFormat({ type: 'audio', quality: 'best', codec: 'mp4a' });
   const url = await format.decipher(yt.session.player);
 
   return {

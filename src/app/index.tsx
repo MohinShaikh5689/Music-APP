@@ -1,3 +1,4 @@
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,20 +15,48 @@ import TrackPlayer, { State, usePlaybackState } from 'react-native-track-player'
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { searchTracks, type TrackSummary } from '@/lib/music';
 import { playTrack, setupPlayer } from '@/lib/player';
 
+function formatDuration(totalSeconds?: number): string | null {
+  if (!totalSeconds) return null;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.round(totalSeconds % 60);
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
 export default function HomeScreen() {
+  const theme = useTheme();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<TrackSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTrack, setActiveTrack] = useState<TrackSummary | null>(null);
+  const [buffering, setBuffering] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const playbackState = usePlaybackState();
+  const isPlaying = playbackState.state === State.Playing;
+  const playbackErrorMessage =
+    playbackState.state === State.Error
+      ? `${playbackState.error.code}: ${playbackState.error.message}`
+      : null;
 
   useEffect(() => {
     setupPlayer().catch((err) => console.warn('Player setup failed', err));
   }, []);
+
+  // TrackPlayer.play() resolving only means "the command was accepted," not
+  // "audio is actually flowing" - a bad/expired URL or unsupported format
+  // fails asynchronously afterward with no thrown exception, so this is the
+  // only place that failure ever surfaces.
+  useEffect(() => {
+    if (playbackErrorMessage) {
+      console.error('Playback error:', playbackErrorMessage);
+      setError(playbackErrorMessage);
+      setBuffering(false);
+    }
+  }, [playbackErrorMessage]);
 
   const runSearch = useCallback(async () => {
     const trimmed = query.trim();
@@ -46,43 +75,71 @@ export default function HomeScreen() {
 
   const onSelectTrack = useCallback(async (track: TrackSummary) => {
     setActiveTrack(track);
+    setBuffering(true);
+    setError(null);
+    setDiagnostic(null);
     try {
-      await playTrack(track);
+      await playTrack(track, setDiagnostic);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Playback failed');
+    } finally {
+      setBuffering(false);
     }
   }, []);
 
   const togglePlayPause = useCallback(async () => {
-    if (playbackState.state === State.Playing) {
+    if (isPlaying) {
       await TrackPlayer.pause();
     } else {
       await TrackPlayer.play();
     }
-  }, [playbackState.state]);
+  }, [isPlaying]);
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedText type="title" style={styles.title}>
-          Music-app
-        </ThemedText>
-
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={runSearch}
-          placeholder="Search songs, artists…"
-          placeholderTextColor="#8A8A8E"
-          returnKeyType="search"
-          style={styles.input}
-        />
-
-        {loading && <ActivityIndicator style={styles.spinner} />}
-        {error && (
-          <ThemedText type="small" style={styles.error}>
-            {error}
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <View style={styles.header}>
+          <ThemedText type="title" style={styles.title}>
+            Music
           </ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            Search anything, play it instantly
+          </ThemedText>
+        </View>
+
+        <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
+          <SymbolView
+            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+            size={18}
+            tintColor={theme.textSecondary}
+            fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
+          />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            onSubmitEditing={runSearch}
+            placeholder="Search songs, artists…"
+            placeholderTextColor={theme.textSecondary}
+            returnKeyType="search"
+            style={[styles.input, { color: theme.text }]}
+          />
+          {loading && <ActivityIndicator size="small" color={theme.accent} />}
+        </View>
+
+        {error && (
+          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+            <ThemedText type="small" style={{ color: theme.danger }}>
+              {error}
+            </ThemedText>
+          </View>
+        )}
+
+        {diagnostic && (
+          <View style={[styles.errorBanner, { backgroundColor: theme.accent + '1A' }]}>
+            <ThemedText type="small" style={{ color: theme.accent }} selectable>
+              {diagnostic}
+            </ThemedText>
+          </View>
         )}
 
         <FlatList
@@ -90,36 +147,92 @@ export default function HomeScreen() {
           keyExtractor={(item) => item.videoId}
           style={styles.list}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <Pressable style={styles.row} onPress={() => onSelectTrack(item)}>
-              {item.thumbnailUrl && (
-                <Image source={{ uri: item.thumbnailUrl }} style={styles.thumbnail} />
-              )}
-              <View style={styles.rowText}>
-                <ThemedText type="smallBold" numberOfLines={1}>
-                  {item.title}
-                </ThemedText>
-                <ThemedText type="small" numberOfLines={1}>
-                  {item.artist}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            !loading ? (
+              <View style={styles.emptyState}>
+                <ThemedText themeColor="textSecondary">
+                  {query.trim() ? 'No results yet - try searching' : 'Search to find something to play'}
                 </ThemedText>
               </View>
-            </Pressable>
-          )}
+            ) : null
+          }
+          renderItem={({ item }) => {
+            const isActive = activeTrack?.videoId === item.videoId;
+            const duration = formatDuration(item.durationSeconds);
+            return (
+              <Pressable
+                onPress={() => onSelectTrack(item)}
+                style={({ pressed }) => [
+                  styles.row,
+                  isActive && { backgroundColor: theme.backgroundSelected },
+                  pressed && styles.rowPressed,
+                ]}>
+                {item.thumbnailUrl ? (
+                  <Image source={{ uri: item.thumbnailUrl }} style={styles.thumbnail} />
+                ) : (
+                  <View style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]} />
+                )}
+                <View style={styles.rowText}>
+                  <ThemedText
+                    type="smallBold"
+                    numberOfLines={1}
+                    themeColor={isActive ? 'accent' : 'text'}>
+                    {item.title}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {item.artist}
+                  </ThemedText>
+                </View>
+                {duration && (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {duration}
+                  </ThemedText>
+                )}
+              </Pressable>
+            );
+          }}
         />
 
         {activeTrack && (
-          <Pressable style={styles.nowPlaying} onPress={togglePlayPause}>
+          <Pressable
+            onPress={togglePlayPause}
+            style={[styles.nowPlaying, { backgroundColor: theme.backgroundElement }]}>
+            {activeTrack.thumbnailUrl ? (
+              <Image source={{ uri: activeTrack.thumbnailUrl }} style={styles.nowPlayingArt} />
+            ) : (
+              <View
+                style={[styles.nowPlayingArt, { backgroundColor: theme.backgroundSelected }]}
+              />
+            )}
             <View style={styles.rowText}>
               <ThemedText type="smallBold" numberOfLines={1}>
                 {activeTrack.title}
               </ThemedText>
-              <ThemedText type="small" numberOfLines={1}>
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
                 {activeTrack.artist}
               </ThemedText>
             </View>
-            <ThemedText type="smallBold">
-              {playbackState.state === State.Playing ? 'Pause' : 'Play'}
-            </ThemedText>
+            <View style={[styles.playButton, { backgroundColor: theme.accent }]}>
+              {buffering ? (
+                <ActivityIndicator size="small" color={theme.accentText} />
+              ) : (
+                <SymbolView
+                  name={{
+                    ios: isPlaying ? 'pause.fill' : 'play.fill',
+                    android: isPlaying ? 'pause' : 'play_arrow',
+                    web: isPlaying ? 'pause' : 'play_arrow',
+                  }}
+                  size={18}
+                  tintColor={theme.accentText}
+                  fallback={
+                    <ThemedText style={{ color: theme.accentText }}>
+                      {isPlaying ? '❚❚' : '▶'}
+                    </ThemedText>
+                  }
+                />
+              )}
+            </View>
           </Pressable>
         )}
       </SafeAreaView>
@@ -140,38 +253,56 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  header: {
+    gap: Spacing.half,
+    paddingTop: Spacing.two,
+  },
   title: {
-    fontSize: 28,
-    lineHeight: 34,
+    fontSize: 34,
+    lineHeight: 40,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    height: 46,
   },
   input: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#8A8A8E',
+    flex: 1,
+    fontSize: 16,
+    height: '100%',
+  },
+  errorBanner: {
     borderRadius: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
-    fontSize: 16,
-  },
-  spinner: {
-    marginTop: Spacing.two,
-  },
-  error: {
-    color: '#E04F4F',
   },
   list: {
     flex: 1,
   },
   listContent: {
-    gap: Spacing.two,
+    gap: Spacing.half,
+    paddingBottom: Spacing.two,
+  },
+  emptyState: {
+    paddingTop: Spacing.six,
+    alignItems: 'center',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+  },
+  rowPressed: {
+    opacity: 0.6,
   },
   thumbnail: {
-    width: 48,
-    height: 48,
+    width: 52,
+    height: 52,
     borderRadius: Spacing.two,
   },
   rowText: {
@@ -181,10 +312,26 @@ const styles = StyleSheet.create({
   nowPlaying: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three,
-    backgroundColor: 'rgba(120,120,128,0.16)',
+    gap: Spacing.three,
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.two,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  nowPlayingArt: {
+    width: 44,
+    height: 44,
+    borderRadius: Spacing.two,
+  },
+  playButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
