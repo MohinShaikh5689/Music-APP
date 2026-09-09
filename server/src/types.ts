@@ -1,3 +1,10 @@
+export interface ArtistSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
 export interface TrackSummary {
   videoId: string;
   title: string;
