@@ -5,14 +5,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { FULL_FADE_GRADIENT_URI } from '@/components/backdrop-gradient';
 import { GlassSurface } from '@/components/glass-surface';
-import { HeroColorWash } from '@/components/hero-color-wash';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, uncroppedArtworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
 import {
   getAlbumTracks,
@@ -25,8 +26,8 @@ import { playTrack } from '@/lib/player';
 
 /** Until the file loads and reports its own shape. */
 const WIDE_HERO_ASPECT = 16 / 9;
-/** How far the artwork's colour carries down the page before it goes dark. */
-const WASH_HEIGHT = 460;
+/** How strongly the artwork's colour shows through at the top of the page. */
+const TINT_OPACITY = 0.85;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -56,7 +57,7 @@ export default function ArtistPage() {
   // loads. `cover` would crop it; the header art is 1557x648 and covers are
   // square, so the placeholder ratio depends on which one is in hand.
   const [heroAspect, setHeroAspect] = useState(WIDE_HERO_ASPECT);
-  const [heroHeight, setHeroHeight] = useState(0);
+  const [tint, setTint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -119,25 +120,46 @@ export default function ArtistPage() {
     (detail?.heroUrl ?? params.thumbnailUrl) || undefined,
     FULL_ART_PX
   );
+  useEffect(() => {
+    if (!heroUri) return;
+    let cancelled = false;
+    averageArtworkColor(heroUri).then((colour) => {
+      if (!cancelled) setTint(colour);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [heroUri]);
+
   const shownTracks = openAlbum ? albumTracks : (detail?.tracks ?? null);
   const latest = detail?.albums[0];
   const restOfAlbums = detail?.albums.slice(1) ?? [];
 
   return (
     <ThemedView style={styles.container}>
+      {/* One gradient over the whole screen rather than a panel under the
+          header: the artwork's own colour at the top, thinning out to the app
+          background by the bottom of the page. The ramp is flipped because it
+          is drawn strongest at its bottom edge. */}
+      {tint ? (
+        <View style={styles.tint} pointerEvents="none">
+          <Image
+            source={{ uri: FULL_FADE_GRADIENT_URI }}
+            contentFit="fill"
+            tintColor={tint}
+            style={styles.tintRamp}
+          />
+        </View>
+      ) : null}
+
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-        {/* First in the tree, so the header and everything under it paints
-            on top of the colour it lays down. */}
-        <HeroColorWash uri={heroUri} top={heroHeight} height={WASH_HEIGHT} />
-
         {heroUri ? (
           <Image
             source={{ uri: heroUri }}
             contentFit="contain"
             style={[styles.hero, { aspectRatio: heroAspect }]}
-            onLayout={({ nativeEvent }) => setHeroHeight(nativeEvent.layout.height)}
             onLoad={({ source }) => {
               if (source?.width && source?.height) setHeroAspect(source.width / source.height);
             }}
@@ -397,6 +419,20 @@ const styles = StyleSheet.create({
   },
   hero: {
     width: '100%',
+  },
+  tint: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    opacity: TINT_OPACITY,
+  },
+  tintRamp: {
+    flex: 1,
+    // The ramp is drawn strongest at its bottom edge; the page wants it
+    // strongest at the top.
+    transform: [{ scaleY: -1 }],
   },
   content: {
     alignSelf: 'center',
