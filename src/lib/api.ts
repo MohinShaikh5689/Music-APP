@@ -1,3 +1,5 @@
+import { fetchLrclibLyrics, type Lyrics, type LyricsQuery } from './lyrics';
+
 // Hardcoded per request instead of reading EXPO_PUBLIC_MUSIC_API_URL from
 // env. Heads up: this is a free Cloudflare "quick tunnel" URL - it's random
 // and dies/changes if the cloudflared process restarts or the dev machine
@@ -12,11 +14,6 @@ export interface TrackSummary {
   album?: string;
   durationSeconds?: number;
   thumbnailUrl?: string;
-}
-
-export interface Lyrics {
-  text: string;
-  source?: string;
 }
 
 export interface StreamResolution {
@@ -42,10 +39,9 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 }
 
 /**
- * Not available on web: lyrics come from InnerTube, which only runs on-device
- * (the backend deliberately isn't in the audio path - see src/lib/music.ts).
- * Returning null keeps the player screen working without them.
+ * Web has no on-device InnerTube, so there is no YouTube fallback here - but
+ * LRCLIB is a plain public API the browser can call itself.
  */
-export async function fetchLyrics(_videoId: string): Promise<Lyrics | null> {
-  return null;
+export async function fetchLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
+  return fetchLrclibLyrics(query);
 }

@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import TrackPlayer, {
   State,
@@ -26,6 +27,7 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
+import { activeLineIndex } from '@/lib/lyrics';
 import { fetchLyrics, type Lyrics } from '@/lib/music';
 import { togglePlayback } from '@/lib/player';
 
@@ -39,7 +41,7 @@ interface NowPlayingScreenProps {
 export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const theme = useTheme();
   const track = useActiveTrack();
-  const progress = useProgress(500);
+  const progress = useProgress(250);
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
 
@@ -51,6 +53,8 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
     null
   );
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const lyricsScrollRef = useRef<ScrollView>(null);
+  const lineOffsets = useRef<number[]>([]);
   const [volume, setVolume] = useState(1);
   const lastSentVolume = useRef(1);
 
@@ -62,10 +66,21 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const lyrics = lyricsFor && lyricsFor.videoId === videoId ? lyricsFor.lyrics : null;
   const lyricsPending = !!videoId && lyricsFor?.videoId !== videoId;
 
+  const title = track?.title;
+  const artist = track?.artist;
+  const album = track?.album;
+  const trackDuration = track?.duration;
+
   useEffect(() => {
     if (!visible || !videoId) return;
     let cancelled = false;
-    fetchLyrics(videoId)
+    fetchLyrics({
+      videoId,
+      title: title ?? '',
+      artist: artist ?? '',
+      album,
+      durationSeconds: trackDuration,
+    })
       .then((result) => {
         if (!cancelled) setLyricsFor({ videoId, lyrics: result });
       })
@@ -75,7 +90,19 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
     return () => {
       cancelled = true;
     };
-  }, [visible, videoId]);
+  }, [visible, videoId, title, artist, album, trackDuration]);
+
+  const syncedLines = lyrics?.lines;
+  const activeLine = syncedLines ? activeLineIndex(syncedLines, progress.position) : -1;
+
+  // Keep the current line in view. Offsets are captured per line on layout, so
+  // this works with wrapped lines of differing heights.
+  useEffect(() => {
+    if (!showLyrics || activeLine < 0) return;
+    const offset = lineOffsets.current[activeLine];
+    if (offset == null) return;
+    lyricsScrollRef.current?.scrollTo({ y: Math.max(offset - 140, 0), animated: true });
+  }, [showLyrics, activeLine]);
 
   useEffect(() => {
     if (!visible) return;
@@ -154,7 +181,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
           </Pressable>
 
           {showLyrics && lyrics ? (
-            <View style={styles.lyricsArea}>
+            <Animated.View
+              style={styles.lyricsArea}
+              entering={FadeIn.duration(220)}
+              exiting={FadeOut.duration(160)}>
               {/* Compact header while the lyrics have the stage. */}
               <View style={styles.lyricsHeader}>
                 {thumbArt ? (
@@ -172,19 +202,43 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                 </View>
               </View>
               <ScrollView
+                ref={lyricsScrollRef}
                 style={styles.lyricsScroll}
                 contentContainerStyle={styles.lyricsContent}
                 showsVerticalScrollIndicator={false}>
-                <ThemedText style={styles.lyricsText}>{lyrics.text}</ThemedText>
+                {syncedLines ? (
+                  syncedLines.map((line, index) => (
+                    <Pressable
+                      key={`${line.timeSec}-${index}`}
+                      onLayout={(event) => {
+                        lineOffsets.current[index] = event.nativeEvent.layout.y;
+                      }}
+                      onPress={() => TrackPlayer.seekTo(line.timeSec).catch(() => {})}>
+                      <ThemedText
+                        style={[
+                          styles.lyricsLine,
+                          index === activeLine ? styles.lyricsLineActive : styles.lyricsLineIdle,
+                        ]}>
+                        {line.text || '♪'}
+                      </ThemedText>
+                    </Pressable>
+                  ))
+                ) : (
+                  <ThemedText style={styles.lyricsText}>{lyrics.text}</ThemedText>
+                )}
                 {lyrics.source ? (
                   <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
                     {lyrics.source}
+                    {syncedLines ? '' : ' · not time-synced'}
                   </ThemedText>
                 ) : null}
               </ScrollView>
-            </View>
+            </Animated.View>
           ) : (
-          <View style={styles.artworkArea}>
+          <Animated.View
+            style={styles.artworkArea}
+            entering={FadeIn.duration(220)}
+            exiting={FadeOut.duration(160)}>
             {fullArt ? (
               <Image
                 source={{ uri: fullArt }}
@@ -205,8 +259,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                 ]}
               />
             )}
-          </View>
-
+          </Animated.View>
           )}
 
           {!(showLyrics && lyrics) && (
@@ -483,6 +536,18 @@ const styles = StyleSheet.create({
     fontSize: 22,
     lineHeight: 32,
     fontWeight: '700',
+  },
+  lyricsLine: {
+    fontSize: 24,
+    lineHeight: 34,
+    fontWeight: '700',
+    paddingVertical: Spacing.one,
+  },
+  lyricsLineActive: {
+    opacity: 1,
+  },
+  lyricsLineIdle: {
+    opacity: 0.32,
   },
   lyricsSource: {
     paddingTop: Spacing.four,

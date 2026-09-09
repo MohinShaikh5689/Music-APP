@@ -1,3 +1,4 @@
+import { fetchLrclibLyrics, type Lyrics, type LyricsQuery } from '../lyrics';
 import { getClient } from './client';
 import { mintPoToken } from './po-token';
 
@@ -8,12 +9,6 @@ export interface TrackSummary {
   album?: string;
   durationSeconds?: number;
   thumbnailUrl?: string;
-}
-
-export interface Lyrics {
-  text: string;
-  /** Attribution YouTube requires alongside the text, e.g. "Source: LyricFind". */
-  source?: string;
 }
 
 export interface StreamResolution {
@@ -75,18 +70,22 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 }
 
 /**
- * YouTube Music's lyrics are plain text with no timestamps, so they can be
- * shown but not synced to playback. Tracks without lyrics raise rather than
- * return empty, hence the catch.
+ * Prefers LRCLIB, which has time-synced lyrics; falls back to YouTube Music's
+ * own, which are plain text with no timestamps and so can only be read, not
+ * followed. Plenty of tracks have neither.
  */
-export async function fetchLyrics(videoId: string): Promise<Lyrics | null> {
+export async function fetchLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
+  const synced = await fetchLrclibLyrics(query);
+  if (synced) return synced;
+
   const yt = await getClient();
   try {
-    const shelf = await yt.music.getLyrics(videoId);
+    const shelf = await yt.music.getLyrics(query.videoId);
     const text = shelf?.description?.text?.trim();
     if (!text) return null;
     return { text, source: shelf?.footer?.text };
   } catch {
+    // YouTube raises rather than returning empty when a track has none.
     return null;
   }
 }

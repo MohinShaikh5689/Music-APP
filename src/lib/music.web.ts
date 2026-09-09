@@ -2,4 +2,5 @@
 // but browser CORS rules apply, so search/stream-resolution goes through
 // the backend server, which also proxies the audio bytes (see server/).
 export { searchTracks, resolveStream, fetchLyrics } from './api';
-export type { TrackSummary, StreamResolution, Lyrics } from './api';
+export type { TrackSummary, StreamResolution } from './api';
+export type { Lyrics, SyncedLine } from './lyrics';

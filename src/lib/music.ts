@@ -4,4 +4,5 @@
 // problem to solve but does have browser CORS to deal with, so it goes
 // through the backend server instead.
 export { searchTracks, resolveStream, fetchLyrics } from './innertube/music';
-export type { TrackSummary, StreamResolution, Lyrics } from './innertube/music';
+export type { TrackSummary, StreamResolution } from './innertube/music';
+export type { Lyrics, SyncedLine } from './lyrics';
