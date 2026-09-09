@@ -1,18 +1,18 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { Readable } from 'node:stream';
 import { resolveAudioFormat } from '../innertube.js';
 import { VIDEO_ID_PATTERN } from './stream.js';
 
 export const audioRouter = Router();
 
-// Proxies the actual audio bytes through this server instead of redirecting
-// the client to the googlevideo.com URL directly. Browsers enforce CORS on
-// the range/DASH-style fetches media players issue, and googlevideo.com
-// doesn't send CORS headers for arbitrary origins - so web playback has to
-// go through an origin we control. Native playback doesn't need this (no
-// browser CORS enforcement) but works fine through the proxy too.
-audioRouter.get('/:videoId', async (req, res) => {
-  const { videoId } = req.params;
+// Web only. Browsers enforce CORS on the range fetches media players issue and
+// googlevideo.com sends no CORS headers for arbitrary origins, so web playback
+// goes through an origin we control. Native never uses this: Android plays
+// the on-device URL directly and iOS plays a synthesized HLS playlist whose
+// segments the phone fetches from googlevideo itself.
+async function handleAudioRequest(req: Request, res: Response) {
+  const rawVideoId = req.params.videoId;
+  const videoId = Array.isArray(rawVideoId) ? rawVideoId[0] : rawVideoId;
   if (!VIDEO_ID_PATTERN.test(videoId)) {
     res.status(400).json({ error: 'Invalid videoId' });
     return;
@@ -21,12 +21,15 @@ audioRouter.get('/:videoId', async (req, res) => {
   try {
     const { url, format } = await resolveAudioFormat(videoId);
 
+    // Forward HEAD as HEAD: running the GET path for it would fetch and pipe
+    // a multi-MB body into a response that must have none, which hangs.
     const upstream = await fetch(url, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
       headers: req.headers.range ? { range: req.headers.range } : undefined,
     });
 
-    if (!upstream.ok || !upstream.body) {
-      const body = await upstream.text().catch(() => '<no body>');
+    if (!upstream.ok || (req.method !== 'HEAD' && !upstream.body)) {
+      const body = req.method === 'HEAD' ? '' : await upstream.text().catch(() => '<no body>');
       console.error('upstream fetch failed', videoId, upstream.status, upstream.statusText, body.slice(0, 500));
       res.status(502).json({ error: 'Upstream fetch failed', status: upstream.status });
       return;
@@ -40,9 +43,16 @@ audioRouter.get('/:videoId', async (req, res) => {
       if (value) res.setHeader(header, value);
     }
 
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
     Readable.fromWeb(upstream.body as any).pipe(res);
   } catch (err) {
-    console.error('audio proxy failed', err);
+    console.error('audio proxy failed', videoId, err);
     res.status(502).json({ error: 'Could not proxy audio' });
   }
-});
+}
+
+audioRouter.head('/:videoId', handleAudioRequest);
+audioRouter.get('/:videoId', handleAudioRequest);

@@ -17,7 +17,11 @@ export function getClient(): Promise<Innertube> {
 export async function resolveAudioFormat(videoId: string) {
   const yt = await getClient();
   const info = await yt.music.getInfo(videoId);
-  const format = info.chooseFormat({ type: 'audio', quality: 'best' });
+  // codec: 'mp4a' forces AAC/MP4 rather than YouTube's higher-bitrate
+  // Opus/WebM audio option, which "best quality" would otherwise often pick.
+  // Safari (and iOS generally) can't decode WebM/Opus at all, so keep this
+  // consistent with the native client's format choice.
+  const format = info.chooseFormat({ type: 'audio', quality: 'best', codec: 'mp4a' });
   const url = await format.decipher(yt.session.player);
   return { url, format };
 }
