@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -21,7 +21,13 @@ import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { searchTracks, type TrackSummary } from '@/lib/music';
-import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
+import {
+  getQueueSnapshot,
+  playTrack,
+  setupPlayer,
+  subscribeToQueue,
+  togglePlayback,
+} from '@/lib/player';
 
 const ROW_ART_SIZE = 52;
 const MINI_ART_SIZE = 44;
@@ -34,11 +40,18 @@ export default function HomeScreen() {
   const [results, setResults] = useState<TrackSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTrack, setActiveTrack] = useState<TrackSummary | null>(null);
-  const [buffering, setBuffering] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const [playerVisible, setPlayerVisible] = useState(false);
   const playbackState = usePlaybackState();
   const isPlaying = playbackState.state === State.Playing;
+  // Derived from the queue rather than set when a row is tapped: auto-advance
+  // at the end of a track and the remote/Dynamic Island skip buttons change
+  // the track without going through this screen, and the mini player was left
+  // showing whatever was last tapped here.
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  const activeTrack = queue.tracks[queue.index] ?? null;
+  const isBusy =
+    playbackState.state === State.Buffering || playbackState.state === State.Loading;
   const playbackErrorMessage =
     playbackState.state === State.Error
       ? `${playbackState.error.code}: ${playbackState.error.message}`
@@ -76,8 +89,10 @@ export default function HomeScreen() {
   }, [query]);
 
   const onSelectTrack = useCallback(async (track: TrackSummary, index: number) => {
-    setActiveTrack(track);
-    setBuffering(true);
+    // Covers the stretch before the player has a track at all: resolving the
+    // stream takes a moment, and the player's own state is still whatever the
+    // previous track left behind until then.
+    setResolving(true);
     setError(null);
     // Warm the full-size artwork while the stream resolves, so opening the
     // now playing screen isn't the moment a ~400KB download starts.
@@ -92,7 +107,7 @@ export default function HomeScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Playback failed');
     } finally {
-      setBuffering(false);
+      setResolving(false);
     }
   }, [results]);
 
@@ -241,7 +256,7 @@ export default function HomeScreen() {
               hitSlop={12}
               accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
               style={({ pressed }) => [styles.miniButton, pressed && styles.pressed]}>
-              {buffering ? (
+              {resolving || isBusy ? (
                 <ActivityIndicator size="small" color={theme.text} />
               ) : (
                 <SymbolView

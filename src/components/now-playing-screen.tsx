@@ -20,6 +20,7 @@ import TrackPlayer, {
   useProgress,
 } from 'react-native-track-player';
 
+import { ArtworkBackdrop } from '@/components/artwork-backdrop';
 import { Slider } from '@/components/slider';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -170,28 +171,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
       onRequestClose={onClose}
       onDismiss={onClose}>
       <ThemedView style={styles.container}>
-        {/* A wash of the cover art. React Native has no gradient primitive, so
-            the fade is a heavily blurred cover under a light scrim, weighted
-            towards the bottom to keep the controls legible over bright art. */}
-        {thumbArt && (
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            <Image
-              source={{ uri: thumbArt }}
-              blurRadius={90}
-              contentFit="cover"
-              style={StyleSheet.absoluteFill}
-            />
-            <View
-              style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.5 }]}
-            />
-            <View
-              style={[styles.backdropLower, { backgroundColor: theme.background, opacity: 0.16 }]}
-            />
-            <View
-              style={[styles.backdropLowest, { backgroundColor: theme.background, opacity: 0.2 }]}
-            />
-          </View>
-        )}
+        <ArtworkBackdrop uri={thumbArt} />
 
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
           <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
@@ -513,20 +493,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
-  },
-  backdropLower: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '45%',
-  },
-  backdropLowest: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '22%',
   },
   grabber: {
     alignSelf: 'center',
