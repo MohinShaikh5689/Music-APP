@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
 import { AuthPanel } from '@/components/auth-panel';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -11,6 +12,8 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { useTheme } from '@/hooks/use-theme';
+import { listFavouriteArtists } from '@/lib/favourites';
+import type { ArtistSummary } from '@/lib/music';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
 
 export default function LibraryScreen() {
@@ -23,6 +26,11 @@ export default function LibraryScreen() {
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [favouritesFor, setFavouritesFor] = useState<{
+    userId: string;
+    artists: ArtistSummary[];
+  } | null>(null);
+  const [picking, setPicking] = useState(false);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +56,21 @@ export default function LibraryScreen() {
       cancelled = true;
     };
   }, [userId, reloadToken]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    listFavouriteArtists()
+      .then((artists) => {
+        if (!cancelled) setFavouritesFor({ userId, artists });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const favourites = favouritesFor && favouritesFor.userId === userId ? favouritesFor.artists : [];
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -107,6 +130,29 @@ export default function LibraryScreen() {
         <ThemedText type="small" themeColor="textSecondary" style={styles.account}>
           {session.user.email}
         </ThemedText>
+
+        <Pressable
+          onPress={() => setPicking(true)}
+          style={({ pressed }) => [
+            styles.artistsRow,
+            { backgroundColor: theme.backgroundElement },
+            pressed && styles.pressed,
+          ]}>
+          <View style={styles.rowText}>
+            <ThemedText style={styles.rowTitle}>Artists you like</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+              {favourites.length
+                ? favourites.map((artist) => artist.name).join(', ')
+                : 'None picked yet'}
+            </ThemedText>
+          </View>
+          <SymbolView
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={14}
+            tintColor={theme.textSecondary}
+            fallback={<ThemedText themeColor="textSecondary">›</ThemedText>}
+          />
+        </Pressable>
 
         <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
           <TextInput
@@ -193,6 +239,13 @@ export default function LibraryScreen() {
         />
       </SafeAreaView>
 
+      <ArtistPickerSheet
+        visible={picking}
+        onClose={() => setPicking(false)}
+        chosen={favourites}
+        onChange={(artists) => userId && setFavouritesFor({ userId, artists })}
+      />
+
       <MiniPlayer />
     </ThemedView>
   );
@@ -227,6 +280,14 @@ const styles = StyleSheet.create({
   },
   account: {
     marginTop: -Spacing.two,
+  },
+  artistsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
   },
   newRow: {
     flexDirection: 'row',
