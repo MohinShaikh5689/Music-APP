@@ -1,9 +1,10 @@
+import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
+  PixelRatio,
   Pressable,
   StyleSheet,
   TextInput,
@@ -17,9 +18,15 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { artworkUrl } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { searchTracks, type TrackSummary } from '@/lib/music';
 import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
+
+// Thumbnails are requested at device pixels, not layout points: the raw
+// search result is only 120px wide and looked soft even at these sizes.
+const LIST_ART_PX = Math.ceil(52 * PixelRatio.get());
+const MINI_ART_PX = Math.ceil(44 * PixelRatio.get());
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -165,7 +172,11 @@ export default function HomeScreen() {
                   pressed && styles.rowPressed,
                 ]}>
                 {item.thumbnailUrl ? (
-                  <Image source={{ uri: item.thumbnailUrl }} style={styles.thumbnail} />
+                  <Image
+                    source={{ uri: artworkUrl(item.thumbnailUrl, LIST_ART_PX) }}
+                    contentFit="cover"
+                    style={styles.thumbnail}
+                  />
                 ) : (
                   <View style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]} />
                 )}
@@ -196,7 +207,11 @@ export default function HomeScreen() {
             accessibilityLabel="Open now playing"
             style={[styles.nowPlaying, { backgroundColor: theme.backgroundElement }]}>
             {activeTrack.thumbnailUrl ? (
-              <Image source={{ uri: activeTrack.thumbnailUrl }} style={styles.nowPlayingArt} />
+              <Image
+                source={{ uri: artworkUrl(activeTrack.thumbnailUrl, MINI_ART_PX) }}
+                contentFit="cover"
+                style={styles.nowPlayingArt}
+              />
             ) : (
               <View
                 style={[styles.nowPlayingArt, { backgroundColor: theme.backgroundSelected }]}

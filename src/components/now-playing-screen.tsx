@@ -1,10 +1,11 @@
+import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Modal,
   Platform,
+  PixelRatio,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -18,6 +19,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { artworkUrl } from '@/lib/artwork';
 import { togglePlayback } from '@/lib/player';
 
 const SKIP_SECONDS = 10;
@@ -86,7 +88,11 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
           <View style={styles.artworkArea}>
             {track?.artwork ? (
               <Image
-                source={{ uri: track.artwork as string }}
+                source={{
+                  uri: artworkUrl(track.artwork as string, artSize * PixelRatio.get()),
+                }}
+                contentFit="cover"
+                transition={200}
                 style={[styles.artwork, { width: artSize, height: artSize }]}
               />
             ) : (
