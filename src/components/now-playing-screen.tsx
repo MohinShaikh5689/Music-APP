@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -43,14 +43,32 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [volume, setVolume] = useState(1);
+  const lastSentVolume = useRef(1);
 
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
   const errorMessage = playbackState.state === State.Error ? playbackState.error.message : null;
 
   useEffect(() => {
-    if (visible) TrackPlayer.getVolume().then(setVolume).catch(() => {});
+    if (!visible) return;
+    TrackPlayer.getVolume()
+      .then((current) => {
+        setVolume(current);
+        lastSentVolume.current = current;
+      })
+      .catch(() => {});
   }, [visible]);
+
+  // Applied continuously while dragging, not just on release - otherwise the
+  // bar moves under your finger with no audible change until you let go, which
+  // reads as a broken control. Quantised so a drag doesn't fire a bridge call
+  // per pixel.
+  const applyVolume = useCallback((ratio: number) => {
+    setVolume(ratio);
+    if (Math.abs(ratio - lastSentVolume.current) < 0.01) return;
+    lastSentVolume.current = ratio;
+    TrackPlayer.setVolume(ratio).catch(() => {});
+  }, []);
 
   // The queue holds a single track, so there is nothing to skip *to*; ±10s is
   // the honest equivalent of the transport controls this is modelled on.
@@ -210,8 +228,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             </Pressable>
           </View>
 
-          {/* Player volume, not system volume - that is all the playback
-              library exposes, so the slider only attenuates our own output. */}
+          {/* Player volume, not system volume: TrackPlayer.setVolume maps to
+              AVPlayer.volume, a gain on our own output. It does not move the
+              iOS volume HUD, and the hardware buttons stay independent of it. */}
           <View style={styles.volumeRow}>
             <SymbolView
               name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
@@ -223,10 +242,12 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               <Slider
                 value={volume}
                 onDrag={(ratio) => {
-                  if (ratio != null) setVolume(ratio);
+                  if (ratio != null) applyVolume(ratio);
                 }}
                 onComplete={(ratio) => {
+                  // Bypasses the quantise guard so the released value is exact.
                   setVolume(ratio);
+                  lastSentVolume.current = ratio;
                   TrackPlayer.setVolume(ratio).catch(() => {});
                 }}
               />
