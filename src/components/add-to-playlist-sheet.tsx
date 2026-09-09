@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -159,6 +160,17 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
                       key={playlist.id}
                       onPress={() => add(playlist)}
                       style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                      {playlist.imageUrl ? (
+                        <Image
+                          source={{ uri: playlist.imageUrl }}
+                          contentFit="cover"
+                          style={styles.cover}
+                        />
+                      ) : (
+                        <View
+                          style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
+                        />
+                      )}
                       <ThemedText style={styles.rowTitle} numberOfLines={1}>
                         {playlist.name}
                       </ThemedText>
@@ -242,6 +254,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.three,
     paddingVertical: Spacing.three,
+  },
+  cover: {
+    width: 40,
+    height: 40,
+    borderRadius: Spacing.one + 2,
   },
   rowTitle: {
     flex: 1,

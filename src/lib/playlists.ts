@@ -4,6 +4,8 @@ import type { TrackSummary } from './music';
 export interface Playlist {
   id: string;
   name: string;
+  /** Cover art, as a link the user pasted. There is no upload. */
+  imageUrl?: string;
   createdAt: string;
   /** Only present on listings, which count rows rather than fetching them. */
   trackCount?: number;
@@ -34,13 +36,14 @@ export async function listPlaylists(): Promise<Playlist[]> {
   // round trip per playlist.
   const { data, error } = await supabase
     .from(PLAYLISTS_TABLE)
-    .select(`id, name, created_at, ${PLAYLIST_TRACKS_TABLE}(count)`)
+    .select(`id, name, image_url, created_at, ${PLAYLIST_TRACKS_TABLE}(count)`)
     .order('created_at', { ascending: false });
   if (error) throw error;
 
   return (data ?? []).map((row: any) => ({
     id: row.id,
     name: row.name,
+    imageUrl: row.image_url ?? undefined,
     createdAt: row.created_at,
     trackCount: row[PLAYLIST_TRACKS_TABLE]?.[0]?.count ?? 0,
   }));
@@ -50,10 +53,54 @@ export async function createPlaylist(name: string, userId: string): Promise<Play
   const { data, error } = await supabase
     .from(PLAYLISTS_TABLE)
     .insert({ name: name.trim(), user_id: userId })
-    .select('id, name, created_at')
+    .select('id, name, image_url, created_at')
     .single();
   if (error) throw error;
-  return { id: data.id, name: data.name, createdAt: data.created_at, trackCount: 0 };
+  return {
+    id: data.id,
+    name: data.name,
+    imageUrl: data.image_url ?? undefined,
+    createdAt: data.created_at,
+    trackCount: 0,
+  };
+}
+
+/** A URL the app is willing to hand to an image view. */
+export function isUsableImageUrl(url: string): boolean {
+  return /^https?:\/\/\S+$/i.test(url.trim());
+}
+
+/** Passing an empty string clears the cover. */
+export async function setPlaylistImage(
+  playlistId: string,
+  url: string
+): Promise<string | undefined> {
+  const trimmed = url.trim();
+  if (trimmed && !isUsableImageUrl(trimmed)) {
+    throw new Error('That does not look like an image link');
+  }
+  const { error } = await supabase
+    .from(PLAYLISTS_TABLE)
+    .update({ image_url: trimmed || null })
+    .eq('id', playlistId);
+  if (error) throw error;
+  return trimmed || undefined;
+}
+
+export async function getPlaylist(playlistId: string): Promise<Playlist | null> {
+  const { data, error } = await supabase
+    .from(PLAYLISTS_TABLE)
+    .select('id, name, image_url, created_at')
+    .eq('id', playlistId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return {
+    id: data.id,
+    name: data.name,
+    imageUrl: data.image_url ?? undefined,
+    createdAt: data.created_at,
+  };
 }
 
 export async function deletePlaylist(playlistId: string): Promise<void> {

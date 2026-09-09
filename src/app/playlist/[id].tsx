@@ -2,7 +2,16 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
@@ -14,22 +23,40 @@ import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import type { TrackSummary } from '@/lib/music';
 import { playTrack } from '@/lib/player';
-import { deletePlaylist, getPlaylistTracks, removeTrackFromPlaylist } from '@/lib/playlists';
+import {
+  deletePlaylist,
+  getPlaylist,
+  getPlaylistTracks,
+  removeTrackFromPlaylist,
+  setPlaylistImage,
+} from '@/lib/playlists';
 
 export default function PlaylistPage() {
   const theme = useTheme();
-  const params = useLocalSearchParams<{ id: string; name?: string }>();
+  const params = useLocalSearchParams<{ id: string; name?: string; imageUrl?: string }>();
   const playlistId = params.id;
   // Null until the first load lands; see the same note on the library screen.
   const [tracks, setTracks] = useState<TrackSummary[] | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  // Starts as whatever the library row already knew, so the cover is there on
+  // the first frame instead of after a round trip.
+  const [imageUrl, setImageUrl] = useState(params.imageUrl || undefined);
+  const [editingImage, setEditingImage] = useState(false);
+  const [draftUrl, setDraftUrl] = useState('');
+  const [savingImage, setSavingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
   useEffect(() => {
     if (!playlistId) return;
     let cancelled = false;
+    getPlaylist(playlistId)
+      .then((playlist) => {
+        if (!cancelled && playlist) setImageUrl(playlist.imageUrl);
+      })
+      .catch(() => {});
+
     getPlaylistTracks(playlistId)
       .then((result) => {
         if (cancelled) return;
@@ -82,6 +109,19 @@ export default function PlaylistPage() {
     [playlistId, refresh]
   );
 
+  const onSaveImage = useCallback(async () => {
+    setSavingImage(true);
+    try {
+      setImageUrl(await setPlaylistImage(playlistId, draftUrl));
+      setEditingImage(false);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the cover');
+    } finally {
+      setSavingImage(false);
+    }
+  }, [playlistId, draftUrl]);
+
   const onDelete = useCallback(() => {
     Alert.alert('Delete playlist?', 'This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
@@ -129,6 +169,35 @@ export default function PlaylistPage() {
             </ThemedText>
           </Pressable>
         </View>
+
+        <Pressable
+          onPress={() => {
+            setDraftUrl(imageUrl ?? '');
+            setEditingImage(true);
+          }}
+          accessibilityLabel="Change cover"
+          style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+          {imageUrl ? (
+            <Image source={{ uri: imageUrl }} contentFit="cover" style={styles.coverArt} />
+          ) : (
+            <View
+              style={[
+                styles.coverArt,
+                styles.coverEmpty,
+                { backgroundColor: theme.backgroundElement },
+              ]}>
+              <SymbolView
+                name={{ ios: 'photo', android: 'image', web: 'image' }}
+                size={28}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">▦</ThemedText>}
+              />
+              <ThemedText type="small" themeColor="textSecondary">
+                Add a cover
+              </ThemedText>
+            </View>
+          )}
+        </Pressable>
 
         <ThemedText style={styles.title} numberOfLines={2}>
           {params.name ?? 'Playlist'}
@@ -224,6 +293,54 @@ export default function PlaylistPage() {
         />
       </SafeAreaView>
 
+      <Modal
+        visible={editingImage}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setEditingImage(false)}>
+        <Pressable style={styles.scrim} onPress={() => setEditingImage(false)} />
+        <View style={styles.dialogWrap} pointerEvents="box-none">
+          <ThemedView style={styles.dialog}>
+            <ThemedText style={styles.dialogTitle}>Cover image</ThemedText>
+            {/* A link, not an upload: there is no storage bucket behind this. */}
+            <ThemedText type="small" themeColor="textSecondary">
+              Paste a link to an image. Leave it empty to remove the cover.
+            </ThemedText>
+            <TextInput
+              value={draftUrl}
+              onChangeText={setDraftUrl}
+              onSubmitEditing={onSaveImage}
+              placeholder="https://"
+              placeholderTextColor={theme.textSecondary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              style={[
+                styles.dialogInput,
+                { backgroundColor: theme.backgroundElement, color: theme.text },
+              ]}
+            />
+            <View style={styles.dialogButtons}>
+              <Pressable onPress={() => setEditingImage(false)} hitSlop={10}>
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  Cancel
+                </ThemedText>
+              </Pressable>
+              <Pressable onPress={onSaveImage} disabled={savingImage} hitSlop={10}>
+                {savingImage ? (
+                  <ActivityIndicator size="small" color={theme.accent} />
+                ) : (
+                  <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                    Save
+                  </ThemedText>
+                )}
+              </Pressable>
+            </View>
+          </ThemedView>
+        </View>
+      </Modal>
+
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
   );
@@ -250,6 +367,57 @@ const styles = StyleSheet.create({
   back: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  cover: {
+    alignSelf: 'flex-start',
+  },
+  coverArt: {
+    width: 140,
+    height: 140,
+    borderRadius: Spacing.two,
+  },
+  coverEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.one,
+  },
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#00000080',
+  },
+  dialogWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  dialogTitle: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+  },
+  dialogInput: {
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    height: 44,
+    fontSize: 16,
+  },
+  dialogButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: Spacing.four,
+    paddingTop: Spacing.one,
   },
   title: {
     fontSize: 32,

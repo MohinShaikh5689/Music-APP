@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
@@ -170,10 +171,15 @@ export default function LibraryScreen() {
               onPress={() =>
                 router.push({
                   pathname: '/playlist/[id]',
-                  params: { id: item.id, name: item.name },
+                  params: { id: item.id, name: item.name, imageUrl: item.imageUrl ?? '' },
                 })
               }
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+              {item.imageUrl ? (
+                <Image source={{ uri: item.imageUrl }} contentFit="cover" style={styles.cover} />
+              ) : (
+                <View style={[styles.cover, { backgroundColor: theme.backgroundElement }]} />
+              )}
               <View style={styles.rowText}>
                 <ThemedText numberOfLines={1} style={styles.rowTitle}>
                   {item.name}
@@ -257,6 +263,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.three,
     paddingVertical: Spacing.three,
+  },
+  cover: {
+    width: 48,
+    height: 48,
+    borderRadius: Spacing.one + 2,
   },
   rowText: {
     flex: 1,
