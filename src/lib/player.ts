@@ -96,6 +96,9 @@ export function recoverFromPlaybackError(): Promise<boolean> {
       await TrackPlayer.load({
         url,
         contentType: mimeType,
+        // Extra fields survive on the Track and come back from
+        // useActiveTrack(); the now playing screen needs this to fetch lyrics.
+        videoId: track.videoId,
         title: track.title,
         artist: track.artist,
         album: track.album,
@@ -198,6 +201,7 @@ export async function playTrack(
   await TrackPlayer.add({
     url,
     contentType: stream.mimeType,
+    videoId: track.videoId,
     title: track.title,
     artist: track.artist,
     album: track.album,

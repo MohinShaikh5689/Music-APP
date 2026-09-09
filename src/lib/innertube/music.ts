@@ -10,6 +10,12 @@ export interface TrackSummary {
   thumbnailUrl?: string;
 }
 
+export interface Lyrics {
+  text: string;
+  /** Attribution YouTube requires alongside the text, e.g. "Source: LyricFind". */
+  source?: string;
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -66,4 +72,21 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
     audioSampleRate: format.audio_sample_rate,
     approxDurationMs: format.approx_duration_ms,
   };
+}
+
+/**
+ * YouTube Music's lyrics are plain text with no timestamps, so they can be
+ * shown but not synced to playback. Tracks without lyrics raise rather than
+ * return empty, hence the catch.
+ */
+export async function fetchLyrics(videoId: string): Promise<Lyrics | null> {
+  const yt = await getClient();
+  try {
+    const shelf = await yt.music.getLyrics(videoId);
+    const text = shelf?.description?.text?.trim();
+    if (!text) return null;
+    return { text, source: shelf?.footer?.text };
+  } catch {
+    return null;
+  }
 }

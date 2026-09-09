@@ -14,6 +14,11 @@ export interface TrackSummary {
   thumbnailUrl?: string;
 }
 
+export interface Lyrics {
+  text: string;
+  source?: string;
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -34,4 +39,13 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
   const res = await fetch(`${API_BASE_URL}/stream/${videoId}`);
   if (!res.ok) throw new Error(`Stream resolve failed with status ${res.status}`);
   return (await res.json()) as StreamResolution;
+}
+
+/**
+ * Not available on web: lyrics come from InnerTube, which only runs on-device
+ * (the backend deliberately isn't in the audio path - see src/lib/music.ts).
+ * Returning null keeps the player screen working without them.
+ */
+export async function fetchLyrics(_videoId: string): Promise<Lyrics | null> {
+  return null;
 }

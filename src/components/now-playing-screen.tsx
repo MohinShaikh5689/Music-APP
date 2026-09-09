@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -25,6 +26,7 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
+import { fetchLyrics, type Lyrics } from '@/lib/music';
 import { togglePlayback } from '@/lib/player';
 
 const SKIP_SECONDS = 10;
@@ -41,6 +43,13 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
 
+  const [showLyrics, setShowLyrics] = useState(false);
+  // Keyed by video id rather than cleared in an effect, so lyrics from the
+  // previous track can never be shown against the current one and every
+  // setState happens in an async callback.
+  const [lyricsFor, setLyricsFor] = useState<{ videoId: string; lyrics: Lyrics | null } | null>(
+    null
+  );
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [volume, setVolume] = useState(1);
   const lastSentVolume = useRef(1);
@@ -48,6 +57,25 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
   const errorMessage = playbackState.state === State.Error ? playbackState.error.message : null;
+
+  const videoId = track?.videoId as string | undefined;
+  const lyrics = lyricsFor && lyricsFor.videoId === videoId ? lyricsFor.lyrics : null;
+  const lyricsPending = !!videoId && lyricsFor?.videoId !== videoId;
+
+  useEffect(() => {
+    if (!visible || !videoId) return;
+    let cancelled = false;
+    fetchLyrics(videoId)
+      .then((result) => {
+        if (!cancelled) setLyricsFor({ videoId, lyrics: result });
+      })
+      .catch(() => {
+        if (!cancelled) setLyricsFor({ videoId, lyrics: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, videoId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -125,6 +153,37 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
           </Pressable>
 
+          {showLyrics && lyrics ? (
+            <View style={styles.lyricsArea}>
+              {/* Compact header while the lyrics have the stage. */}
+              <View style={styles.lyricsHeader}>
+                {thumbArt ? (
+                  <Image source={{ uri: thumbArt }} contentFit="cover" style={styles.lyricsArt} />
+                ) : (
+                  <View style={[styles.lyricsArt, { backgroundColor: theme.backgroundElement }]} />
+                )}
+                <View style={styles.rowText}>
+                  <ThemedText numberOfLines={1} style={styles.lyricsHeaderTitle}>
+                    {track?.title ?? ''}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {track?.artist ?? ''}
+                  </ThemedText>
+                </View>
+              </View>
+              <ScrollView
+                style={styles.lyricsScroll}
+                contentContainerStyle={styles.lyricsContent}
+                showsVerticalScrollIndicator={false}>
+                <ThemedText style={styles.lyricsText}>{lyrics.text}</ThemedText>
+                {lyrics.source ? (
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
+                    {lyrics.source}
+                  </ThemedText>
+                ) : null}
+              </ScrollView>
+            </View>
+          ) : (
           <View style={styles.artworkArea}>
             {fullArt ? (
               <Image
@@ -148,6 +207,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             )}
           </View>
 
+          )}
+
+          {!(showLyrics && lyrics) && (
           <View style={styles.meta}>
             <ThemedText style={styles.trackTitle} numberOfLines={1}>
               {track?.title ?? 'Nothing playing'}
@@ -156,6 +218,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               {track?.artist ?? ''}
             </ThemedText>
           </View>
+          )}
 
           <View style={styles.progressBlock}>
             <Slider
@@ -260,6 +323,37 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             />
           </View>
 
+          {/* Only offered when there are lyrics to show: YouTube Music has
+              none for plenty of tracks, and a dead button is worse than none.
+              They arrive as plain text with no timestamps, so they can be read
+              but not highlighted line-by-line against playback. */}
+          <View style={styles.footerRow}>
+            {lyricsPending ? (
+              <ActivityIndicator size="small" color={theme.textSecondary} />
+            ) : lyrics ? (
+              <Pressable
+                onPress={() => setShowLyrics((shown) => !shown)}
+                hitSlop={12}
+                accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
+                style={({ pressed }) => [
+                  styles.footerButton,
+                  { backgroundColor: showLyrics ? theme.accent : theme.backgroundElement },
+                  pressed && styles.pressed,
+                ]}>
+                <SymbolView
+                  name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
+                  size={18}
+                  tintColor={showLyrics ? theme.accentText : theme.text}
+                  fallback={
+                    <ThemedText type="small" style={{ color: showLyrics ? theme.accentText : theme.text }}>
+                      ❝
+                    </ThemedText>
+                  }
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
           {errorMessage && (
             <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
               <ThemedText type="small" style={{ color: theme.danger }}>
@@ -354,6 +448,57 @@ const styles = StyleSheet.create({
   },
   volumeSlider: {
     flex: 1,
+  },
+  rowText: {
+    flex: 1,
+    gap: 1,
+  },
+  lyricsArea: {
+    flex: 1,
+    paddingTop: Spacing.three,
+  },
+  lyricsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingBottom: Spacing.three,
+  },
+  lyricsArt: {
+    width: 56,
+    height: 56,
+    borderRadius: Spacing.one + 2,
+  },
+  lyricsHeaderTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+  },
+  lyricsScroll: {
+    flex: 1,
+  },
+  lyricsContent: {
+    paddingBottom: Spacing.four,
+  },
+  lyricsText: {
+    fontSize: 22,
+    lineHeight: 32,
+    fontWeight: '700',
+  },
+  lyricsSource: {
+    paddingTop: Spacing.four,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 36,
+    paddingBottom: Spacing.two,
+  },
+  footerButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorBanner: {
     borderRadius: Spacing.two,

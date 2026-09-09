@@ -24,6 +24,7 @@ import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
 
 const ROW_ART_SIZE = 52;
 const MINI_ART_SIZE = 44;
+const MINI_PLAYER_HEIGHT = MINI_ART_SIZE + Spacing.two * 2;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -90,17 +91,17 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // The tab bar sits below the home indicator, so clearing it means clearing
+  // both. Nothing reserves this space in the layout: the list is allowed to
+  // run to the bottom of the screen and scroll behind the tab bar, and only
+  // its *content* is padded so the last row can still be scrolled into view.
+  const tabClearance = safeAreaInsets.bottom + BottomTabInset;
+  const listBottomPadding =
+    tabClearance + (activeTrack ? MINI_PLAYER_HEIGHT + Spacing.four : Spacing.three);
+
   return (
     <ThemedView style={styles.container}>
-      {/* The bottom edge is excluded from SafeAreaView and reserved manually,
-          because the tab bar sits *below* the home indicator: the mini player
-          has to clear both, not just one. Same convention as explore.tsx. */}
-      <SafeAreaView
-        style={[
-          styles.safeArea,
-          { paddingBottom: safeAreaInsets.bottom + BottomTabInset + Spacing.two },
-        ]}
-        edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ThemedText style={styles.title}>Search</ThemedText>
 
         <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
@@ -153,7 +154,7 @@ export default function HomeScreen() {
           data={results}
           keyExtractor={(item) => item.videoId}
           style={styles.list}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={{ paddingBottom: listBottomPadding }}
           keyboardShouldPersistTaps="handled"
           ItemSeparatorComponent={() => (
             <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
@@ -204,7 +205,10 @@ export default function HomeScreen() {
           }}
         />
 
-        {activeTrack && (
+      </SafeAreaView>
+
+      {activeTrack && (
+        <View style={[styles.miniPlayerWrap, { bottom: tabClearance + Spacing.two }]}>
           <Pressable
             onPress={() => setPlayerVisible(true)}
             accessibilityLabel="Open now playing"
@@ -251,10 +255,10 @@ export default function HomeScreen() {
               )}
             </Pressable>
           </Pressable>
-        )}
+        </View>
+      )}
 
-        <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
-      </SafeAreaView>
+      <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
     </ThemedView>
   );
 }
@@ -298,9 +302,6 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
-  listContent: {
-    paddingBottom: Spacing.two,
-  },
   separator: {
     height: StyleSheet.hairlineWidth,
     // Inset so the rule starts under the text, not under the artwork.
@@ -333,7 +334,16 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     fontWeight: '500',
   },
+  miniPlayerWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    paddingHorizontal: Spacing.three,
+    alignItems: 'center',
+  },
   miniPlayer: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
