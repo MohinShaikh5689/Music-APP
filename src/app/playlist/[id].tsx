@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -17,15 +16,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ColorTint } from '@/components/color-tint';
+import { DraggableTrackList } from '@/components/draggable-track-list';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import { artworkUrl, FULL_ART_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
-import { formatDuration } from '@/lib/format-duration';
 import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
 import { playTrack } from '@/lib/player';
@@ -36,6 +35,7 @@ import {
   getPlaylistTracks,
   removeTrackFromPlaylist,
   setPlaylistImage,
+  setPlaylistOrder,
 } from '@/lib/playlists';
 
 /** The cover is the centrepiece here, so it takes most of the width. */
@@ -168,6 +168,20 @@ export default function PlaylistPage() {
       setSavingImage(false);
     }
   }, [playlistId, draftUrl]);
+
+  const onReorder = useCallback(
+    (next: TrackSummary[]) => {
+      // Shown in the new order straight away; the write is a few requests and
+      // waiting on it would make the drag feel like it had not taken.
+      const previous = tracks;
+      setTracks(next);
+      setPlaylistOrder(playlistId, next).catch((err) => {
+        setTracks(previous);
+        setError(err instanceof Error ? err.message : 'Could not save the new order');
+      });
+    },
+    [playlistId, tracks]
+  );
 
   const onDelete = useCallback(() => {
     Alert.alert('Delete playlist?', 'This cannot be undone.', [
@@ -345,17 +359,15 @@ export default function PlaylistPage() {
           </GlassSurface>
         </View>
 
-        <FlatList
-          data={tracks ?? []}
-          keyExtractor={(item) => item.videoId}
-          style={styles.list}
-          contentContainerStyle={{ paddingBottom: listBottomPadding }}
-          ListHeaderComponent={header}
+        <DraggableTrackList
+          tracks={tracks ?? []}
+          onPlay={onPlay}
+          onRemove={onRemove}
+          onReorder={onReorder}
           refreshing={refreshing}
           onRefresh={refresh}
-          ItemSeparatorComponent={() => (
-            <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
-          )}
+          contentContainerStyle={{ paddingBottom: listBottomPadding }}
+          ListHeaderComponent={header}
           ListEmptyComponent={
             tracks ? (
               <ThemedText themeColor="textSecondary" style={styles.empty}>
@@ -365,42 +377,6 @@ export default function PlaylistPage() {
               <ActivityIndicator color={theme.text} style={styles.empty} />
             )
           }
-          renderItem={({ item, index }) => (
-            <Pressable
-              onPress={() => onPlay(index)}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-              <Image
-                source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
-                contentFit="cover"
-                style={[styles.art, { backgroundColor: theme.backgroundElement }]}
-              />
-              <View style={styles.rowText}>
-                <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                  {item.title}
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                  {item.artist}
-                </ThemedText>
-              </View>
-              {formatDuration(item.durationSeconds) ? (
-                <ThemedText type="small" themeColor="textSecondary">
-                  {formatDuration(item.durationSeconds)}
-                </ThemedText>
-              ) : null}
-              <Pressable
-                onPress={() => onRemove(item.videoId)}
-                hitSlop={10}
-                accessibilityLabel={`Remove ${item.title}`}
-                style={({ pressed }) => pressed && styles.pressed}>
-                <SymbolView
-                  name={{ ios: 'minus.circle', android: 'remove_circle', web: 'remove_circle' }}
-                  size={20}
-                  tintColor={theme.textSecondary}
-                  fallback={<ThemedText themeColor="textSecondary">−</ThemedText>}
-                />
-              </Pressable>
-            </Pressable>
-          )}
         />
       </View>
 
@@ -600,32 +576,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },
-  list: {
-    flex: 1,
-  },
-  separator: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 52 + Spacing.three,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  art: {
-    width: 52,
-    height: 52,
-    borderRadius: Spacing.one + 2,
-  },
-  rowText: {
-    flex: 1,
-    gap: 1,
-  },
-  rowTitle: {
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '500',
+  hint: {
+    textAlign: 'center',
+    paddingBottom: Spacing.two,
   },
   empty: {
     textAlign: 'center',
