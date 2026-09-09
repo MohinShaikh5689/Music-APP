@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { StyleSheet, useColorScheme, View } from 'react-native';
+import { StyleSheet, useColorScheme } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider } from '@/lib/auth';
@@ -20,7 +21,9 @@ export default function RootLayout() {
           WebView bridge were previously three separate top-level siblings
           directly under it - no single container tying them to the real
           screen root. One explicit flex:1 root fixes that ambiguity. */}
-        <View style={styles.root}>
+        {/* Gestures below the navigator - dragging songs into order in a
+            playlist - need this at the root to receive touches on Android. */}
+        <GestureHandlerRootView style={styles.root}>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="(tabs)" />
             {/* Its own header would sit above the full-bleed hero image, so the
@@ -30,7 +33,7 @@ export default function RootLayout() {
           </Stack>
           <AnimatedSplashOverlay />
           <InnertubeBridge />
-        </View>
+        </GestureHandlerRootView>
       </AuthProvider>
     </ThemeProvider>
   );

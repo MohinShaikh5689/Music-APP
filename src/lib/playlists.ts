@@ -1,6 +1,9 @@
 import { PLAYLISTS_TABLE, PLAYLIST_TRACKS_TABLE, supabase } from './supabase';
 import type { TrackSummary } from './music';
 
+/** Rows written per request when renumbering a playlist. */
+const ORDER_CHUNK = 100;
+
 export interface Playlist {
   id: string;
   name: string;
@@ -206,6 +209,34 @@ export async function addTracksToPlaylist(
     { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
   );
   if (error) throw error;
+}
+
+/**
+ * Renumbers the whole playlist to the order given. Positions are rewritten
+ * rather than nudged between neighbours because the client does not carry
+ * them, and a few hundred songs is three requests either way.
+ *
+ * The upsert updates on conflict here, unlike the one that adds songs: every
+ * row already exists, and its position is the point.
+ */
+export async function setPlaylistOrder(playlistId: string, tracks: TrackSummary[]): Promise<void> {
+  for (let offset = 0; offset < tracks.length; offset += ORDER_CHUNK) {
+    const chunk = tracks.slice(offset, offset + ORDER_CHUNK);
+    const { error } = await supabase.from(PLAYLIST_TRACKS_TABLE).upsert(
+      chunk.map((track, index) => ({
+        playlist_id: playlistId,
+        video_id: track.videoId,
+        title: track.title,
+        artist: track.artist,
+        album: track.album ?? null,
+        duration_seconds: track.durationSeconds ?? null,
+        thumbnail_url: track.thumbnailUrl ?? null,
+        position: (offset + index + 1) * 1000,
+      })),
+      { onConflict: 'playlist_id,video_id' }
+    );
+    if (error) throw error;
+  }
 }
 
 export async function removeTrackFromPlaylist(playlistId: string, videoId: string): Promise<void> {
