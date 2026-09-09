@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthPanel } from '@/components/auth-panel';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
-import { SpotifyImportSheet } from '@/components/spotify-import-sheet';
+import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -124,7 +124,7 @@ export default function LibraryScreen() {
             tintColor={theme.text}
             fallback={<ThemedText>↓</ThemedText>}
           />
-          <ThemedText type="smallBold">Import from Spotify</ThemedText>
+          <ThemedText type="smallBold">Import a playlist</ThemedText>
         </Pressable>
 
         <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
@@ -217,7 +217,7 @@ export default function LibraryScreen() {
         />
       </SafeAreaView>
 
-      <SpotifyImportSheet
+      <PlaylistImportSheet
         visible={importing}
         onClose={() => setImporting(false)}
         userId={userId}

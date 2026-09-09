@@ -6,16 +6,23 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { searchTracks } from '@/lib/music';
+import { getYouTubePlaylist, searchTracks, type TrackSummary } from '@/lib/music';
 import {
   addTrackToPlaylist,
   createPlaylist,
   setPlaylistImage,
   type Playlist,
 } from '@/lib/playlists';
-import { fetchSpotifyPlaylist, parsePlaylistId } from '@/lib/spotify';
+import { fetchSpotifyPlaylist, parsePlaylistId, type SpotifyTrack } from '@/lib/spotify';
 
-interface SpotifyImportSheetProps {
+/** YouTube's own links, in the shapes people actually paste. */
+function parseYouTubePlaylistId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!/youtube\.com|youtu\.be/i.test(trimmed)) return null;
+  return trimmed.match(/[?&]list=([A-Za-z0-9_-]+)/)?.[1] ?? null;
+}
+
+interface PlaylistImportSheetProps {
   visible: boolean;
   onClose: () => void;
   userId?: string;
@@ -30,17 +37,19 @@ interface Progress {
 }
 
 /**
- * Rebuilds a Spotify playlist here. Spotify's songs are not this app's songs -
- * there is no shared id between the two - so every track is searched for by
- * name on YouTube Music and the closest result is taken. Some will miss, and
- * the count of those is reported rather than hidden.
+ * Rebuilds someone else's playlist here.
+ *
+ * A YouTube link is a straight copy: those are already this app's songs, ids
+ * and all. A Spotify one cannot be - there is no id shared between the two -
+ * so each track is searched for by name and the closest result is taken. Some
+ * will miss, and the count of those is reported rather than hidden.
  */
-export function SpotifyImportSheet({
+export function PlaylistImportSheet({
   visible,
   onClose,
   userId,
   onImported,
-}: SpotifyImportSheetProps) {
+}: PlaylistImportSheetProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [link, setLink] = useState('');
@@ -49,17 +58,21 @@ export function SpotifyImportSheet({
   const [done, setDone] = useState<Progress | null>(null);
 
   const run = useCallback(async () => {
-    const playlistId = parsePlaylistId(link);
-    if (!playlistId) {
-      setError('That does not look like a Spotify playlist link');
+    if (!userId) return;
+    const youtubeId = parseYouTubePlaylistId(link);
+    const spotifyId = youtubeId ? null : parsePlaylistId(link);
+    if (!youtubeId && !spotifyId) {
+      setError('That does not look like a Spotify or YouTube playlist link');
       return;
     }
-    if (!userId) return;
 
     setError(null);
     setDone(null);
     try {
-      const source = await fetchSpotifyPlaylist(playlistId);
+      // Written out so the loop below can tell the two apart by their shape:
+      // a YouTube track carries an id, a Spotify one carries only names.
+      const source: { name: string; imageUrl?: string; tracks: (TrackSummary | SpotifyTrack)[] } =
+        youtubeId ? await getYouTubePlaylist(youtubeId) : await fetchSpotifyPlaylist(spotifyId!);
       if (!source.tracks.length) throw new Error('That playlist looks empty');
 
       const playlist = await createPlaylist(source.name, userId);
@@ -71,25 +84,25 @@ export function SpotifyImportSheet({
       }
 
       let missed = 0;
+      const total = source.tracks.length;
       for (const [index, wanted] of source.tracks.entries()) {
-        setProgress({ name: source.name, done: index, total: source.tracks.length, missed });
+        setProgress({ name: source.name, done: index, total, missed });
         try {
-          const results = await searchTracks(`${wanted.title} ${wanted.artist}`.trim());
-          if (results[0]) await addTrackToPlaylist(playlist.id, results[0]);
+          // A YouTube track is already the thing to save - it has an id here.
+          // A Spotify one is a title and an artist to go looking for.
+          const found =
+            'videoId' in wanted
+              ? wanted
+              : (await searchTracks(`${wanted.title} ${wanted.artist}`.trim()))[0];
+          if (found) await addTrackToPlaylist(playlist.id, found);
           else missed++;
         } catch {
           missed++;
         }
       }
 
-      const summary = {
-        name: source.name,
-        done: source.tracks.length,
-        total: source.tracks.length,
-        missed,
-      };
-      playlist.trackCount = source.tracks.length - missed;
-      setDone(summary);
+      playlist.trackCount = total - missed;
+      setDone({ name: source.name, done: total, total, missed });
       setProgress(null);
       setLink('');
       onImported(playlist);
@@ -116,7 +129,7 @@ export function SpotifyImportSheet({
         <View style={styles.grabber} />
 
         <View style={styles.header}>
-          <ThemedText style={styles.title}>Import from Spotify</ThemedText>
+          <ThemedText style={styles.title}>Import a playlist</ThemedText>
           <Pressable onPress={onClose} disabled={busy} hitSlop={10}>
             <ThemedText
               type="smallBold"
@@ -136,7 +149,7 @@ export function SpotifyImportSheet({
           onChangeText={setLink}
           onSubmitEditing={run}
           editable={!busy}
-          placeholder="https://open.spotify.com/playlist/..."
+          placeholder="Spotify or YouTube playlist link"
           placeholderTextColor={theme.textSecondary}
           autoCapitalize="none"
           autoCorrect={false}
