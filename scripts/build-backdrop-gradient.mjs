@@ -5,6 +5,7 @@
 // edge is a visible seam.
 //
 // Regenerate with: node scripts/build-backdrop-gradient.mjs
+import { Buffer } from 'node:buffer';
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 

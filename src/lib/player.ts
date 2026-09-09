@@ -56,18 +56,40 @@ export interface QueueSnapshot {
   index: number;
   hasPrevious: boolean;
   hasNext: boolean;
+  /**
+   * True between picking a track and handing a URL to the player. The player's
+   * own state is still whatever the previous track left behind for that
+   * stretch, so it is the only way the UI can tell "working on it" from
+   * "paused".
+   */
+  resolving: boolean;
 }
 
-let queueSnapshot: QueueSnapshot = { tracks: [], index: -1, hasPrevious: false, hasNext: false };
+let resolving = false;
+
+let queueSnapshot: QueueSnapshot = {
+  tracks: [],
+  index: -1,
+  hasPrevious: false,
+  hasNext: false,
+  resolving: false,
+};
 
 function publishQueue(): void {
-  if (queue === queueSnapshot.tracks && queueIndex === queueSnapshot.index) return;
+  if (
+    queue === queueSnapshot.tracks &&
+    queueIndex === queueSnapshot.index &&
+    resolving === queueSnapshot.resolving
+  ) {
+    return;
+  }
   // Identity only changes when the contents do, so useSyncExternalStore is stable.
   queueSnapshot = {
     tracks: queue,
     index: queueIndex,
     hasPrevious: queueIndex > 0,
     hasNext: queueIndex >= 0 && queueIndex < queue.length - 1,
+    resolving,
   };
   queueListeners.forEach((listener) => listener());
 }
@@ -221,11 +243,24 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
     queue = [track];
     queueIndex = 0;
   }
+  resolving = true;
   publishQueue();
   currentTrack = track;
   lastKnownPosition = 0;
   lastRecoveryPosition = 0;
   recoveryAttempts = 0;
+  try {
+    await loadAndPlay(track, onDiagnostic);
+  } finally {
+    resolving = false;
+    publishQueue();
+  }
+}
+
+async function loadAndPlay(
+  track: TrackSummary,
+  onDiagnostic: PlayOptions['onDiagnostic']
+): Promise<void> {
   const stream = await resolveStream(track.videoId);
 
   // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with
