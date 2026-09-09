@@ -1,4 +1,5 @@
 import { getClient } from './client';
+import { mintPoToken } from './po-token';
 
 export interface TrackSummary {
   videoId: string;
@@ -44,7 +45,18 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
   // wasn't the cause of ios_track_unplayable - but it's cheap insurance
   // against a video where that isn't true, so keeping it.
   const format = info.chooseFormat({ type: 'audio', quality: 'best', codec: 'mp4a' });
-  const url = await format.decipher(yt.session.player);
+  let url = await format.decipher(yt.session.player);
+
+  // Without a proof-of-origin token YouTube's media servers serve roughly the
+  // first megabyte of the stream and 403 everything past it (see po-token.ts),
+  // which is what cut tracks off partway through. Degrade rather than fail if
+  // attestation is unavailable: ~60s of audio still beats no playback, and the
+  // reason is in the log rather than showing up as a mystery 403 later.
+  try {
+    url = `${url}&pot=${await mintPoToken(videoId)}`;
+  } catch (err) {
+    console.warn('Could not mint a PO token; playback will stop after ~1MB', err);
+  }
 
   return {
     videoId,

@@ -123,11 +123,15 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * before reporting the recovery as failed.
  */
 async function confirmPlaying(): Promise<boolean> {
-  for (let i = 0; i < 8; i++) {
-    await delay(400);
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await delay(500);
     const { state } = await TrackPlayer.getPlaybackState();
     if (state === State.Playing) return true;
     if (state === State.Error) return false;
+    // Buffering/Loading is the player doing its job - a fresh segment fetch on
+    // a slow connection legitimately takes a while, and an earlier 3s budget
+    // reported failure while playback was still on its way.
     if (state === State.Paused || state === State.Ready) {
       await TrackPlayer.play().catch(() => {});
     }

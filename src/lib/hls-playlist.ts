@@ -110,37 +110,35 @@ export function parseFragmentedMp4Layout(bytes: ArrayBuffer): FragmentedMp4Layou
   return { initEnd: sidxStart, segments, totalDurationSec };
 }
 
-// googlevideo only honours a small number of requests per stream URL before
-// answering 403 for the rest (measured: ~6-7 range requests on WEB_REMIX URLs,
-// the same failure whether spaced 3s apart or on one persistent connection).
-// AVPlayer issues one request per HLS segment, so one ~10s fragment per
-// segment burned the budget about a third of the way into a track and
-// surfaced as ios_playback_failed. Merging consecutive fragments into fewer,
-// larger segments keeps most tracks inside the budget; the first segment
-// stays a single fragment so playback still starts fast, then sizes triple up
-// to a cap that keeps seeks and memory reasonable (a 3.5-minute track becomes
-// 4 segments; the sidx probe + init map + 4 segments = 6 requests total). A segment holding several
-// moof/mdat pairs is valid fMP4 HLS (each still starts on a fragment boundary,
-// so EXT-X-INDEPENDENT-SEGMENTS holds).
-export const MAX_FRAGMENTS_PER_SEGMENT = 32;
+// YouTube's fragments are ~10s each, which would be a valid but unusually
+// chatty HLS playlist. Merge them into ~30s segments (the first stays a single
+// fragment so playback starts without waiting on a large fetch). Segment size
+// used to matter far more than this: before stream URLs carried a
+// proof-of-origin token (see innertube/po-token.ts) the media servers refused
+// any range beyond ~1MB, so segments had to be both few and small - an
+// impossible pair. With `pot` that limit is gone and this is purely a
+// latency/chattiness trade-off. A segment holding several moof/mdat pairs is
+// valid fMP4 HLS: each still begins on a fragment boundary, so
+// EXT-X-INDEPENDENT-SEGMENTS holds.
+export const TARGET_SEGMENT_SECONDS = 30;
 
 export function groupFragments(
   fragments: HlsSegment[],
-  maxPerSegment: number = MAX_FRAGMENTS_PER_SEGMENT
+  targetSeconds: number = TARGET_SEGMENT_SECONDS
 ): HlsSegment[] {
   const out: HlsSegment[] = [];
-  let i = 0;
-  let take = 1;
-  while (i < fragments.length) {
-    const chunk = fragments.slice(i, i + take);
-    out.push({
-      offset: chunk[0].offset,
-      size: chunk.reduce((n, f) => n + f.size, 0),
-      durationSec: chunk.reduce((n, f) => n + f.durationSec, 0),
-    });
-    i += chunk.length;
-    take = Math.min(take * 3, maxPerSegment);
-  }
+  fragments.forEach((fragment, index) => {
+    const last = out[out.length - 1];
+    // index 0 is emitted alone; from index 2 on, keep extending the segment
+    // in progress until it reaches the target duration.
+    const extend = index > 1 && last && last.durationSec + fragment.durationSec <= targetSeconds;
+    if (extend) {
+      last.size += fragment.size;
+      last.durationSec += fragment.durationSec;
+    } else {
+      out.push({ ...fragment });
+    }
+  });
   return out;
 }
 

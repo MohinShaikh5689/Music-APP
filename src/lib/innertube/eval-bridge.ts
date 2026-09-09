@@ -33,6 +33,9 @@ export function markBridgeReady(): void {
 // visible symptom beyond a stuck spinner. Time both stages out instead.
 const READY_TIMEOUT_MS = 15_000;
 const EVAL_TIMEOUT_MS = 10_000;
+// BotGuard's attestation runs a large interpreter and takes noticeably longer
+// than a signature decipher, so those calls pass their own budget.
+export const ATTESTATION_TIMEOUT_MS = 45_000;
 
 function waitUntilReady(): Promise<void> {
   if (isReady) return Promise.resolve();
@@ -49,7 +52,10 @@ function waitUntilReady(): Promise<void> {
   });
 }
 
-export async function evalInWebView(script: string): Promise<unknown> {
+export async function evalInWebView(
+  script: string,
+  timeoutMs: number = EVAL_TIMEOUT_MS
+): Promise<unknown> {
   await waitUntilReady();
   if (!webviewRef) throw new Error('Innertube WebView bridge is not mounted');
 
@@ -58,7 +64,7 @@ export async function evalInWebView(script: string): Promise<unknown> {
     const timeout = setTimeout(() => {
       pending.delete(requestId);
       reject(new Error('Innertube WebView eval timed out'));
-    }, EVAL_TIMEOUT_MS);
+    }, timeoutMs);
     pending.set(requestId, {
       resolve: (value) => {
         clearTimeout(timeout);
@@ -71,13 +77,24 @@ export async function evalInWebView(script: string): Promise<unknown> {
     });
   });
 
+  // Results are funnelled through Promise.resolve so a script may be async:
+  // the BotGuard steps are, and returning a bare promise would otherwise
+  // serialise as {} and look like a silent success.
   webviewRef.injectJavaScript(`
     (function () {
+      var post = function (payload) {
+        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      };
+      var fail = function (error) {
+        post({ requestId: ${requestId}, error: String((error && error.message) || error) });
+      };
       try {
-        var result = new Function(${JSON.stringify(script)})();
-        window.ReactNativeWebView.postMessage(JSON.stringify({ requestId: ${requestId}, result: result }));
+        Promise.resolve(new Function(${JSON.stringify(script)})()).then(
+          function (result) { post({ requestId: ${requestId}, result: result }); },
+          fail
+        );
       } catch (error) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ requestId: ${requestId}, error: String((error && error.message) || error) }));
+        fail(error);
       }
     })();
     true;
