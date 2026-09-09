@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -11,12 +12,13 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
-import { getListening } from '@/lib/history';
+import { listFavouriteArtists } from '@/lib/favourites';
 import {
   getAlbumTracks,
+  getArtist,
   getHomeFeed,
   getYouTubePlaylistTracks,
-  searchTracks,
+  type ArtistSummary,
   type HomeItem,
   type HomeShelf,
   type TrackSummary,
@@ -25,6 +27,8 @@ import { listPlaylists, type Playlist } from '@/lib/playlists';
 import { playTrack, setupPlayer } from '@/lib/player';
 
 const CARD = 148;
+/** Each shelf is an artist page fetch, so the home page does not open twenty. */
+const MAX_ARTIST_SHELVES = 6;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -34,18 +38,16 @@ export default function HomeScreen() {
   // Keyed by account rather than cleared when one ends: signing out has to
   // take this page's contents with it, and clearing it from an effect would
   // mean setting state as the effect runs.
-  const [recentFor, setRecentFor] = useState<{ userId: string; tracks: TrackSummary[] } | null>(
-    null
-  );
+  const [favouritesFor, setFavouritesFor] = useState<{
+    userId: string;
+    artists: ArtistSummary[];
+  } | null>(null);
   const [playlistsFor, setPlaylistsFor] = useState<{
     userId: string;
     items: Playlist[];
   } | null>(null);
-  const [suggestedFor, setSuggestedFor] = useState<{
-    userId: string;
-    artist: string;
-    tracks: TrackSummary[];
-  } | null>(null);
+  const [artistShelves, setArtistShelves] = useState<Record<string, TrackSummary[]>>({});
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
@@ -80,17 +82,9 @@ export default function HomeScreen() {
       })
       .catch(() => {});
 
-    getListening()
-      .then(async ({ recent, topArtists }) => {
-        if (cancelled) return;
-        setRecentFor({ userId, tracks: recent });
-        // One more row, built from the artist played most. Searched by name
-        // rather than opened as a page: it is a single request, and the
-        // history only ever knew them by name anyway.
-        const artist = topArtists[0];
-        if (!artist) return;
-        const tracks = await searchTracks(artist);
-        if (!cancelled && tracks.length) setSuggestedFor({ userId, artist, tracks });
+    listFavouriteArtists()
+      .then((artists) => {
+        if (!cancelled) setFavouritesFor({ userId, artists });
       })
       .catch(() => {});
 
@@ -99,9 +93,40 @@ export default function HomeScreen() {
     };
   }, [userId]);
 
-  const recent = recentFor && recentFor.userId === userId ? recentFor.tracks : [];
   const playlists = playlistsFor && playlistsFor.userId === userId ? playlistsFor.items : [];
-  const suggested = suggestedFor && suggestedFor.userId === userId ? suggestedFor : null;
+  // Memoised because the shelf effect below depends on it, and a fresh empty
+  // array every render would re-run that effect forever.
+  const favourites = useMemo(
+    () => (favouritesFor && favouritesFor.userId === userId ? favouritesFor.artists : []),
+    [favouritesFor, userId]
+  );
+
+  // One request per artist, in order, and only for artists not already
+  // fetched - so re-opening the tab or adding one more does not re-fetch the
+  // rest. Capped, because each of these is a page load of its own.
+  useEffect(() => {
+    const missing = favourites
+      .slice(0, MAX_ARTIST_SHELVES)
+      .filter((artist) => !artistShelves[artist.id]);
+    if (!missing.length) return;
+    let cancelled = false;
+
+    (async () => {
+      for (const artist of missing) {
+        try {
+          const detail = await getArtist(artist.id);
+          if (cancelled) return;
+          setArtistShelves((current) => ({ ...current, [artist.id]: detail.tracks.slice(0, 12) }));
+        } catch {
+          // One artist failing should not stop the others.
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [favourites, artistShelves]);
 
   const play = useCallback(async (tracks: TrackSummary[], index: number, busyId: string) => {
     setOpeningId(busyId);
@@ -197,7 +222,19 @@ export default function HomeScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: listBottomPadding }}>
-          <ThemedText style={styles.title}>Home</ThemedText>
+          <View style={styles.titleRow}>
+            <ThemedText style={styles.title}>Home</ThemedText>
+            {session && favourites.length ? (
+              <Pressable
+                onPress={() => setPicking(true)}
+                hitSlop={10}
+                style={({ pressed }) => pressed && styles.pressed}>
+                <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                  Artists
+                </ThemedText>
+              </Pressable>
+            ) : null}
+          </View>
 
           {error ? (
             <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
@@ -207,8 +244,9 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          {/* Signed out there is nothing to personalise from, so the offer is
-              made once rather than leaving the page looking the same forever. */}
+          {/* Two dead ends to avoid: signed out there is no account to pick
+              artists into, and signed in with none picked the page would be
+              the same for everyone with no way to say so. */}
           {ready && !session ? (
             <Pressable
               onPress={() => router.push('/library')}
@@ -219,23 +257,23 @@ export default function HomeScreen() {
               ]}>
               <ThemedText style={styles.promptTitle}>Make this yours</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                Sign in and this page follows what you play.
+                Sign in and pick the artists you want to hear about.
+              </ThemedText>
+            </Pressable>
+          ) : session && !favourites.length ? (
+            <Pressable
+              onPress={() => setPicking(true)}
+              style={({ pressed }) => [
+                styles.prompt,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Choose a few and this page is built from them.
               </ThemedText>
             </Pressable>
           ) : null}
-
-          {recent.length
-            ? shelf(
-                'Recently played',
-                recent
-                  .slice(0, 12)
-                  .map((track, index) =>
-                    artCard(track.videoId, track.thumbnailUrl, track.title, track.artist, () =>
-                      play(recent, index, track.videoId)
-                    )
-                  )
-              )
-            : null}
 
           {playlists.length
             ? shelf(
@@ -266,23 +304,22 @@ export default function HomeScreen() {
               )
             : null}
 
-          {suggested
-            ? shelf(
-                `More from ${suggested.artist}`,
-                suggested.tracks
-                  .slice(0, 12)
-                  .map((track, index) =>
-                    artCard(
-                      `suggested-${track.videoId}`,
-                      track.thumbnailUrl,
-                      track.title,
-                      track.artist,
-                      () => play(suggested.tracks, index, `suggested-${track.videoId}`),
-                      true
-                    )
-                  )
+          {favourites.slice(0, MAX_ARTIST_SHELVES).map((artist) => {
+            const tracks = artistShelves[artist.id];
+            if (!tracks?.length) return null;
+            return shelf(
+              artist.name,
+              tracks.map((track, index) =>
+                artCard(
+                  `${artist.id}-${track.videoId}`,
+                  track.thumbnailUrl,
+                  track.title,
+                  track.artist,
+                  () => play(tracks, index, `${artist.id}-${track.videoId}`)
+                )
               )
-            : null}
+            );
+          })}
 
           {shelves === null ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
 
@@ -299,6 +336,13 @@ export default function HomeScreen() {
         </ScrollView>
       </SafeAreaView>
 
+      <ArtistPickerSheet
+        visible={picking}
+        onClose={() => setPicking(false)}
+        chosen={favourites}
+        onChange={(artists) => userId && setFavouritesFor({ userId, artists })}
+      />
+
       <MiniPlayer />
     </ThemedView>
   );
@@ -314,13 +358,18 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.two,
+  },
   title: {
     fontSize: 32,
     lineHeight: 40,
     fontWeight: '700',
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.two,
   },
   errorBanner: {
     marginHorizontal: Spacing.three,
