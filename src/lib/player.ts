@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import TrackPlayer, { Capability, Event, IOSCategory, State } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
+import { recordPlay } from './history';
 import { createHlsSourceUrl } from './hls-source';
 import { resolveStream, type TrackSummary } from './music';
 
@@ -285,6 +286,10 @@ async function loadAndPlay(
   onDiagnostic?.(
     `playing via: ${url.startsWith('data:') ? `${url.slice(0, 60)}… (${url.length} chars)` : url}`
   );
+
+  // Fire and forget, and only when signed in: this feeds the home page, and
+  // nothing about playback should wait on it or fail with it.
+  recordPlay(track).catch(() => {});
 
   await TrackPlayer.reset();
   await TrackPlayer.add({

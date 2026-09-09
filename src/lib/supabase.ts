@@ -19,6 +19,7 @@ if (!url || !anonKey) {
  */
 export const PLAYLISTS_TABLE = 'music_app_playlists';
 export const PLAYLIST_TRACKS_TABLE = 'music_app_playlist_tracks';
+export const HISTORY_TABLE = 'music_app_play_history';
 
 export const supabase = createClient(url, anonKey, {
   auth: {
