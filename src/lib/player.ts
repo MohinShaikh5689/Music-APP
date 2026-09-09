@@ -42,11 +42,18 @@ export function setupPlayer(): Promise<void> {
 let currentTrack: TrackSummary | null = null;
 let lastKnownPosition = 0;
 let recoveryAttempts = 0;
+let lastRecoveryPosition = 0;
 let recovering: Promise<boolean> | null = null;
 const MAX_RECOVERY_ATTEMPTS = 3;
 
 export function notePlaybackProgress(positionSec: number): void {
   if (positionSec > 0) lastKnownPosition = positionSec;
+  // A long track can legitimately outlive several stream URLs, so the attempt
+  // budget is meant to stop a *failure loop*, not to cap a track's lifetime.
+  // Once a recovery has produced real, sustained playback, give it back.
+  if (recoveryAttempts > 0 && positionSec - lastRecoveryPosition > 30) {
+    recoveryAttempts = 0;
+  }
 }
 
 async function resolvePlayableUrl(track: TrackSummary): Promise<{ url: string; mimeType: string }> {
@@ -73,9 +80,18 @@ export function recoverFromPlaybackError(): Promise<boolean> {
     if (!track || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return false;
     recoveryAttempts += 1;
     const resumeAt = lastKnownPosition;
+    lastRecoveryPosition = resumeAt;
     console.log(`Recovering playback (attempt ${recoveryAttempts}) at ${resumeAt.toFixed(1)}s`);
     try {
       const { url, mimeType } = await resolvePlayableUrl(track);
+      // Order matters. SwiftAudioEx watches AVPlayer's timeControlStatus and
+      // treats a dip to .paused while playWhenReady is true and currentTime is
+      // mid-track as an *external* pause (a bluetooth device disconnecting),
+      // forcing playWhenReady = false. Seeking a freshly loaded item produces
+      // exactly that dip, so load -> seek -> play left the player paused at the
+      // resume position. Seeking while already paused takes the harmless branch
+      // of that check, so pause first and only then start playback.
+      await TrackPlayer.pause();
       await TrackPlayer.load({
         url,
         contentType: mimeType,
@@ -87,7 +103,7 @@ export function recoverFromPlaybackError(): Promise<boolean> {
       });
       if (resumeAt > 1) await TrackPlayer.seekTo(resumeAt);
       await TrackPlayer.play();
-      return true;
+      return await confirmPlaying();
     } catch (err) {
       console.error('Playback recovery failed', err);
       return false;
@@ -96,6 +112,27 @@ export function recoverFromPlaybackError(): Promise<boolean> {
     }
   })();
   return recovering;
+}
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * play() only means the command was accepted. If the same external-pause
+ * heuristic still catches us (it fires on any rate-0 moment mid-track), the
+ * player settles on Paused with no error, so re-issue play() a few times
+ * before reporting the recovery as failed.
+ */
+async function confirmPlaying(): Promise<boolean> {
+  for (let i = 0; i < 8; i++) {
+    await delay(400);
+    const { state } = await TrackPlayer.getPlaybackState();
+    if (state === State.Playing) return true;
+    if (state === State.Error) return false;
+    if (state === State.Paused || state === State.Ready) {
+      await TrackPlayer.play().catch(() => {});
+    }
+  }
+  return false;
 }
 
 /** Remote play must work after a failure too: recover instead of replaying a dead URL. */
@@ -111,6 +148,7 @@ export async function playTrack(
 ): Promise<void> {
   currentTrack = track;
   lastKnownPosition = 0;
+  lastRecoveryPosition = 0;
   recoveryAttempts = 0;
   const stream = await resolveStream(track.videoId);
 
