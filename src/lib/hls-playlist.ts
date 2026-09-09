@@ -110,8 +110,43 @@ export function parseFragmentedMp4Layout(bytes: ArrayBuffer): FragmentedMp4Layou
   return { initEnd: sidxStart, segments, totalDurationSec };
 }
 
+// googlevideo only honours a small number of requests per stream URL before
+// answering 403 for the rest (measured: ~6-7 range requests on WEB_REMIX URLs,
+// the same failure whether spaced 3s apart or on one persistent connection).
+// AVPlayer issues one request per HLS segment, so one ~10s fragment per
+// segment burned the budget about a third of the way into a track and
+// surfaced as ios_playback_failed. Merging consecutive fragments into fewer,
+// larger segments keeps most tracks inside the budget; the first segment
+// stays a single fragment so playback still starts fast, then sizes triple up
+// to a cap that keeps seeks and memory reasonable (a 3.5-minute track becomes
+// 4 segments; the sidx probe + init map + 4 segments = 6 requests total). A segment holding several
+// moof/mdat pairs is valid fMP4 HLS (each still starts on a fragment boundary,
+// so EXT-X-INDEPENDENT-SEGMENTS holds).
+export const MAX_FRAGMENTS_PER_SEGMENT = 32;
+
+export function groupFragments(
+  fragments: HlsSegment[],
+  maxPerSegment: number = MAX_FRAGMENTS_PER_SEGMENT
+): HlsSegment[] {
+  const out: HlsSegment[] = [];
+  let i = 0;
+  let take = 1;
+  while (i < fragments.length) {
+    const chunk = fragments.slice(i, i + take);
+    out.push({
+      offset: chunk[0].offset,
+      size: chunk.reduce((n, f) => n + f.size, 0),
+      durationSec: chunk.reduce((n, f) => n + f.durationSec, 0),
+    });
+    i += chunk.length;
+    take = Math.min(take * 3, maxPerSegment);
+  }
+  return out;
+}
+
 export function buildHlsPlaylist(mediaUrl: string, layout: FragmentedMp4Layout): string {
-  const maxDuration = Math.max(...layout.segments.map((s) => s.durationSec));
+  const segments = groupFragments(layout.segments);
+  const maxDuration = Math.max(...segments.map((s) => s.durationSec));
   const lines = [
     '#EXTM3U',
     '#EXT-X-VERSION:7',
@@ -127,7 +162,7 @@ export function buildHlsPlaylist(mediaUrl: string, layout: FragmentedMp4Layout):
   // the first segment; unique URIs decoded the full stream. Cheap insurance
   // against any player treating repeated URIs as one resource.
   const sep = mediaUrl.includes('?') ? '&' : '?';
-  layout.segments.forEach((seg, i) => {
+  segments.forEach((seg, i) => {
     lines.push(`#EXTINF:${seg.durationSec.toFixed(3)},`);
     lines.push(`#EXT-X-BYTERANGE:${seg.size}@${seg.offset}`);
     lines.push(`${mediaUrl}${sep}hlsseg=${i}`);

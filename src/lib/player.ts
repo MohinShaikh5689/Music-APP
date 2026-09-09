@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import TrackPlayer, { Capability, Event, IOSCategory } from 'react-native-track-player';
+import TrackPlayer, { Capability, Event, IOSCategory, State } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
 import { createHlsSourceUrl } from './hls-source';
 import { resolveStream, type TrackSummary } from './music';
@@ -26,16 +26,92 @@ export function setupPlayer(): Promise<void> {
           Capability.SkipToPrevious,
         ],
         compactCapabilities: [Capability.Play, Capability.Pause],
+        // Drives lastKnownPosition below, so a failed stream can be resumed
+        // from where it died rather than from the start.
+        progressUpdateEventInterval: 1,
       });
     })();
   }
   return setupPromise;
 }
 
+// State for stream recovery. googlevideo URLs stop serving after a handful of
+// requests (see hls-playlist.ts), and the URL never recovers - but a freshly
+// resolved URL starts with a fresh budget. So on a playback failure we resolve
+// again, load the new source and seek back to where we were.
+let currentTrack: TrackSummary | null = null;
+let lastKnownPosition = 0;
+let recoveryAttempts = 0;
+let recovering: Promise<boolean> | null = null;
+const MAX_RECOVERY_ATTEMPTS = 3;
+
+export function notePlaybackProgress(positionSec: number): void {
+  if (positionSec > 0) lastKnownPosition = positionSec;
+}
+
+async function resolvePlayableUrl(track: TrackSummary): Promise<{ url: string; mimeType: string }> {
+  const stream = await resolveStream(track.videoId);
+  let url: string;
+  if (Platform.OS === 'ios') {
+    url = await createHlsSourceUrl(track.videoId, stream.url);
+  } else if (Platform.OS === 'web') {
+    url = `${API_BASE_URL}/audio/${track.videoId}`;
+  } else {
+    url = stream.url;
+  }
+  return { url, mimeType: stream.mimeType };
+}
+
+/**
+ * Called from the playback service when the player reports State.Error.
+ * Resolves true if playback was resumed with a fresh stream URL.
+ */
+export function recoverFromPlaybackError(): Promise<boolean> {
+  if (recovering) return recovering;
+  recovering = (async () => {
+    const track = currentTrack;
+    if (!track || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return false;
+    recoveryAttempts += 1;
+    const resumeAt = lastKnownPosition;
+    console.log(`Recovering playback (attempt ${recoveryAttempts}) at ${resumeAt.toFixed(1)}s`);
+    try {
+      const { url, mimeType } = await resolvePlayableUrl(track);
+      await TrackPlayer.load({
+        url,
+        contentType: mimeType,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artwork: track.thumbnailUrl,
+        duration: track.durationSeconds,
+      });
+      if (resumeAt > 1) await TrackPlayer.seekTo(resumeAt);
+      await TrackPlayer.play();
+      return true;
+    } catch (err) {
+      console.error('Playback recovery failed', err);
+      return false;
+    } finally {
+      recovering = null;
+    }
+  })();
+  return recovering;
+}
+
+/** Remote play must work after a failure too: recover instead of replaying a dead URL. */
+export async function playOrRecover(): Promise<void> {
+  const { state } = await TrackPlayer.getPlaybackState();
+  if (state === State.Error && (await recoverFromPlaybackError())) return;
+  await TrackPlayer.play();
+}
+
 export async function playTrack(
   track: TrackSummary,
   onDiagnostic?: (message: string) => void
 ): Promise<void> {
+  currentTrack = track;
+  lastKnownPosition = 0;
+  recoveryAttempts = 0;
   const stream = await resolveStream(track.videoId);
 
   // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with

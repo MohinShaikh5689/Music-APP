@@ -58,6 +58,12 @@ export default function HomeScreen() {
     }
   }, [playbackErrorMessage]);
 
+  // The playback service recovers from stream failures by loading a fresh
+  // URL; once audio is flowing again the stale error banner should go.
+  useEffect(() => {
+    if (isPlaying) setError(null);
+  }, [isPlaying]);
+
   const runSearch = useCallback(async () => {
     const trimmed = query.trim();
     if (!trimmed) return;
