@@ -18,7 +18,14 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
-import { getArtistTracks, type ArtistSummary, type TrackSummary } from '@/lib/music';
+import {
+  getAlbumTracks,
+  getArtist,
+  type AlbumSummary,
+  type ArtistDetail,
+  type ArtistSummary,
+  type TrackSummary,
+} from '@/lib/music';
 
 interface ArtistScreenProps {
   artist: ArtistSummary | null;
@@ -28,21 +35,31 @@ interface ArtistScreenProps {
 
 export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenProps) {
   const theme = useTheme();
-  // Keyed by artist id rather than cleared in an effect, so one artist's songs
-  // can never be shown under another's name while a fetch is in flight.
-  const [tracksFor, setTracksFor] = useState<{ id: string; tracks: TrackSummary[] } | null>(null);
+  // Keyed by id rather than cleared in an effect, so one artist's songs can
+  // never be shown under another's name while a fetch is in flight.
+  const [detailFor, setDetailFor] = useState<{ id: string; detail: ArtistDetail } | null>(null);
+  const [openAlbum, setOpenAlbum] = useState<AlbumSummary | null>(null);
+  const [albumTracksFor, setAlbumTracksFor] = useState<{
+    id: string;
+    tracks: TrackSummary[];
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const artistId = artist?.id;
-  const tracks = tracksFor && tracksFor.id === artistId ? tracksFor.tracks : null;
-  const loading = !!artistId && tracksFor?.id !== artistId && !error;
+  const detail = detailFor && detailFor.id === artistId ? detailFor.detail : null;
+  const loading = !!artistId && detailFor?.id !== artistId && !error;
+
+  const albumId = openAlbum?.id;
+  const albumTracks =
+    albumTracksFor && albumTracksFor.id === albumId ? albumTracksFor.tracks : null;
+  const albumLoading = !!albumId && albumTracksFor?.id !== albumId;
 
   useEffect(() => {
     if (!artistId) return;
     let cancelled = false;
-    getArtistTracks(artistId)
+    getArtist(artistId)
       .then((result) => {
-        if (!cancelled) setTracksFor({ id: artistId, tracks: result });
+        if (!cancelled) setDetailFor({ id: artistId, detail: result });
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load artist');
@@ -52,7 +69,23 @@ export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenPro
     };
   }, [artistId]);
 
+  useEffect(() => {
+    if (!albumId || !openAlbum) return;
+    let cancelled = false;
+    getAlbumTracks(albumId, { artist: artist?.name, thumbnailUrl: openAlbum.thumbnailUrl })
+      .then((result) => {
+        if (!cancelled) setAlbumTracksFor({ id: albumId, tracks: result });
+      })
+      .catch(() => {
+        if (!cancelled) setAlbumTracksFor({ id: albumId, tracks: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumId, openAlbum, artist?.name]);
+
   const heroArt = artworkUrl(artist?.thumbnailUrl, FULL_ART_PX);
+  const shownTracks = openAlbum ? albumTracks : (detail?.tracks ?? null);
 
   return (
     <Modal
@@ -68,7 +101,26 @@ export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenPro
             <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
           </Pressable>
 
+          {openAlbum && (
+            <Pressable
+              onPress={() => setOpenAlbum(null)}
+              hitSlop={12}
+              accessibilityLabel="Back to artist"
+              style={({ pressed }) => [styles.backRow, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                size={16}
+                tintColor={theme.accent}
+                fallback={<ThemedText style={{ color: theme.accent }}>‹</ThemedText>}
+              />
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                {artist?.name ?? 'Back'}
+              </ThemedText>
+            </Pressable>
+          )}
+
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            {!openAlbum && (
             <View style={styles.header}>
               {heroArt ? (
                 <Image source={{ uri: heroArt }} contentFit="cover" style={styles.heroArt} />
@@ -84,6 +136,7 @@ export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenPro
                 </ThemedText>
               ) : null}
             </View>
+            )}
 
             {error && (
               <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
@@ -95,20 +148,55 @@ export function ArtistScreen({ artist, onClose, onSelectTrack }: ArtistScreenPro
 
             {loading && <ActivityIndicator color={theme.accent} style={styles.loader} />}
 
-            {tracks && (
+            {detail && !openAlbum && detail.albums.length > 0 && (
               <>
-                <ThemedText style={styles.sectionTitle}>Top songs</ThemedText>
-                {tracks.length === 0 ? (
+                <ThemedText style={styles.sectionTitle}>Albums & singles</ThemedText>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.albumRow}>
+                  {detail.albums.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => setOpenAlbum(item)}
+                      style={({ pressed }) => [styles.albumCard, pressed && styles.pressed]}>
+                      <Image
+                        source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                        contentFit="cover"
+                        style={styles.albumArt}
+                      />
+                      <ThemedText type="small" numberOfLines={2} style={styles.albumTitle}>
+                        {item.title}
+                      </ThemedText>
+                      {item.subtitle ? (
+                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                          {item.subtitle}
+                        </ThemedText>
+                      ) : null}
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+
+            {albumLoading && <ActivityIndicator color={theme.accent} style={styles.loader} />}
+
+            {shownTracks && (
+              <>
+                <ThemedText style={styles.sectionTitle}>
+                  {openAlbum ? openAlbum.title : 'Songs'}
+                </ThemedText>
+                {shownTracks.length === 0 ? (
                   <ThemedText themeColor="textSecondary">No songs available</ThemedText>
                 ) : (
-                  tracks.map((item, index) => {
+                  shownTracks.map((item, index) => {
                     const duration = formatDuration(item.durationSeconds);
                     return (
                       <Pressable
                         key={item.videoId}
                         // Playing from here makes this artist's songs the
                         // queue, so next/previous stay within the artist.
-                        onPress={() => onSelectTrack(item, index, tracks)}
+                        onPress={() => onSelectTrack(item, index, shownTracks)}
                         style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                         <Image
                           source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
@@ -220,6 +308,29 @@ const styles = StyleSheet.create({
     lineHeight: 32,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  backRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    paddingTop: Spacing.two,
+  },
+  albumRow: {
+    gap: Spacing.three,
+    paddingBottom: Spacing.four,
+  },
+  albumCard: {
+    width: 128,
+    gap: 2,
+  },
+  albumArt: {
+    width: 128,
+    height: 128,
+    borderRadius: Spacing.two,
+    marginBottom: Spacing.one,
+  },
+  albumTitle: {
+    fontWeight: '600',
   },
   sectionTitle: {
     fontSize: 20,

@@ -18,6 +18,19 @@ export interface ArtistSummary {
   thumbnailUrl?: string;
 }
 
+export interface AlbumSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
+export interface ArtistDetail {
+  name: string;
+  tracks: TrackSummary[];
+  albums: AlbumSummary[];
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -63,20 +76,74 @@ export async function searchArtists(query: string): Promise<ArtistSummary[]> {
 }
 
 /**
- * An artist page is a list of shelves: the plain MusicShelf is "Top songs",
- * the carousels are albums, videos and playlists. Only the songs are returned,
- * since those are the only thing this app can play.
+ * The "Top songs" shelf on an artist page holds only about five entries, but
+ * carries an endpoint to the playlist with their full catalogue - following it
+ * turns 5 songs into 30 for a typical artist. Albums, singles and EPs come
+ * from the page's carousels.
  */
-export async function getArtistTracks(artistId: string): Promise<TrackSummary[]> {
+export async function getArtist(artistId: string): Promise<ArtistDetail> {
   const yt = await getClient();
   const artist = await yt.music.getArtist(artistId);
-  const shelf = artist.sections?.find((section) => section.type === 'MusicShelf') as
-    | { contents?: any[] }
-    | undefined;
+  const shelf = artist.sections?.find((section) => section.type === 'MusicShelf') as any;
 
-  return (shelf?.contents ?? [])
-    .filter((item) => item.id && item.title)
-    .map(toTrackSummary);
+  let tracks: TrackSummary[] = [];
+  const browseId = shelf?.endpoint?.payload?.browseId;
+  if (browseId) {
+    try {
+      const playlist = await yt.music.getPlaylist(browseId);
+      tracks = ((playlist as any).items ?? (playlist as any).contents ?? [])
+        .filter((item: any) => item?.id && item?.title)
+        .map(toTrackSummary);
+    } catch {
+      // Fall back to the shelf rather than failing the whole page.
+    }
+  }
+  if (!tracks.length) {
+    tracks = (shelf?.contents ?? [])
+      .filter((item: any) => item?.id && item?.title)
+      .map(toTrackSummary);
+  }
+
+  const albums: AlbumSummary[] = [];
+  for (const section of artist.sections ?? []) {
+    if (section.type !== 'MusicCarouselShelf') continue;
+    for (const item of (section as any).contents ?? []) {
+      if (item?.item_type !== 'album' || !item.id) continue;
+      albums.push({
+        id: item.id,
+        title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
+        subtitle: item.subtitle?.text,
+        thumbnailUrl: item.thumbnails?.at(-1)?.url,
+      });
+    }
+  }
+
+  return { name: artist.header?.title?.text ?? '', tracks, albums };
+}
+
+/**
+ * Album track nodes carry no artist or artwork of their own - both are
+ * inherited from the album - so the caller supplies them.
+ */
+export async function getAlbumTracks(
+  albumId: string,
+  context: { artist?: string; thumbnailUrl?: string } = {}
+): Promise<TrackSummary[]> {
+  const yt = await getClient();
+  const album = await yt.music.getAlbum(albumId);
+  const cover = context.thumbnailUrl ?? (album.header as any)?.thumbnail?.contents?.at(-1)?.url;
+
+  return ((album as any).contents ?? [])
+    .filter((item: any) => item?.id && item?.title)
+    .map((item: any) => ({
+      ...toTrackSummary(item),
+      artist:
+        item.artists?.map((a: { name: string }) => a.name).join(', ') ??
+        context.artist ??
+        'Unknown artist',
+      album: album.header?.title?.text,
+      thumbnailUrl: item.thumbnails?.at(-1)?.url ?? cover,
+    }));
 }
 
 export async function resolveStream(videoId: string): Promise<StreamResolution> {

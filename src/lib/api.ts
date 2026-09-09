@@ -23,6 +23,19 @@ export interface ArtistSummary {
   thumbnailUrl?: string;
 }
 
+export interface AlbumSummary {
+  id: string;
+  title: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
+export interface ArtistDetail {
+  name: string;
+  tracks: TrackSummary[];
+  albums: AlbumSummary[];
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -46,9 +59,23 @@ export async function searchArtists(query: string): Promise<ArtistSummary[]> {
   return data.artists;
 }
 
-export async function getArtistTracks(artistId: string): Promise<TrackSummary[]> {
+export async function getArtist(artistId: string): Promise<ArtistDetail> {
   const res = await fetch(`${API_BASE_URL}/artist/${encodeURIComponent(artistId)}`);
   if (!res.ok) throw new Error(`Artist lookup failed with status ${res.status}`);
+  return (await res.json()) as ArtistDetail;
+}
+
+export async function getAlbumTracks(
+  albumId: string,
+  context: { artist?: string; thumbnailUrl?: string } = {}
+): Promise<TrackSummary[]> {
+  const params = new URLSearchParams();
+  if (context.artist) params.set('artist', context.artist);
+  if (context.thumbnailUrl) params.set('thumb', context.thumbnailUrl);
+  const res = await fetch(
+    `${API_BASE_URL}/album/${encodeURIComponent(albumId)}?${params.toString()}`
+  );
+  if (!res.ok) throw new Error(`Album lookup failed with status ${res.status}`);
   const data = (await res.json()) as { tracks: TrackSummary[] };
   return data.tracks;
 }

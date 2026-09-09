@@ -3,6 +3,19 @@
 // See src/lib/music.web.ts for the web build, which has no Hermes-eval
 // problem to solve but does have browser CORS to deal with, so it goes
 // through the backend server instead.
-export { searchTracks, searchArtists, getArtistTracks, resolveStream, fetchLyrics } from './innertube/music';
-export type { TrackSummary, ArtistSummary, StreamResolution } from './innertube/music';
+export {
+  searchTracks,
+  searchArtists,
+  getArtist,
+  getAlbumTracks,
+  resolveStream,
+  fetchLyrics,
+} from './innertube/music';
+export type {
+  TrackSummary,
+  ArtistSummary,
+  AlbumSummary,
+  ArtistDetail,
+  StreamResolution,
+} from './innertube/music';
 export type { Lyrics, SyncedLine } from './lyrics';

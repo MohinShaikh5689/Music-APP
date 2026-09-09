@@ -1,6 +1,19 @@
 // Web: no Hermes/eval problem (the browser already has a real JS engine),
 // but browser CORS rules apply, so search/stream-resolution goes through
 // the backend server, which also proxies the audio bytes (see server/).
-export { searchTracks, searchArtists, getArtistTracks, resolveStream, fetchLyrics } from './api';
-export type { TrackSummary, ArtistSummary, StreamResolution } from './api';
+export {
+  searchTracks,
+  searchArtists,
+  getArtist,
+  getAlbumTracks,
+  resolveStream,
+  fetchLyrics,
+} from './api';
+export type {
+  TrackSummary,
+  ArtistSummary,
+  AlbumSummary,
+  ArtistDetail,
+  StreamResolution,
+} from './api';
 export type { Lyrics, SyncedLine } from './lyrics';
