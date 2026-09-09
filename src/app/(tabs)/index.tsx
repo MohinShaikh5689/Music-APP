@@ -1,7 +1,14 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
@@ -48,6 +55,9 @@ export default function HomeScreen() {
   } | null>(null);
   const [artistShelves, setArtistShelves] = useState<Record<string, TrackSummary[]>>({});
   const [picking, setPicking] = useState(false);
+  // Bumped by a pull, which is what every fetch on this page hangs off.
+  const [reloadToken, setReloadToken] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
@@ -58,40 +68,47 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    getHomeFeed()
-      .then((result) => {
+
+    // Gathered together so a pull can end when all of it has landed, rather
+    // than when whichever part happens to finish last quietly does.
+    Promise.allSettled([
+      getHomeFeed().then((result) => {
         if (!cancelled) setShelves(result);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setShelves([]);
-        setError(err instanceof Error ? err.message : 'Could not load home');
-      });
+      }),
+      userId
+        ? listPlaylists().then((items) => {
+            if (!cancelled) setPlaylistsFor({ userId, items });
+          })
+        : null,
+      userId
+        ? listFavouriteArtists().then((artists) => {
+            if (!cancelled) setFavouritesFor({ userId, artists });
+          })
+        : null,
+    ]).then((results) => {
+      if (cancelled) return;
+      setRefreshing(false);
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed?.status === 'rejected') {
+        setShelves((current) => current ?? []);
+        setError(failed.reason instanceof Error ? failed.reason.message : 'Could not load home');
+      } else {
+        setError(null);
+      }
+    });
+
     return () => {
       cancelled = true;
     };
+  }, [userId, reloadToken]);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    // Dropped so the artist shelves are fetched again too - they are keyed by
+    // artist id and would otherwise count as already in hand.
+    setArtistShelves({});
+    setReloadToken((token) => token + 1);
   }, []);
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-
-    listPlaylists()
-      .then((items) => {
-        if (!cancelled) setPlaylistsFor({ userId, items });
-      })
-      .catch(() => {});
-
-    listFavouriteArtists()
-      .then((artists) => {
-        if (!cancelled) setFavouritesFor({ userId, artists });
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
 
   const playlists = playlistsFor && playlistsFor.userId === userId ? playlistsFor.items : [];
   // Memoised because the shelf effect below depends on it, and a fresh empty
@@ -221,6 +238,9 @@ export default function HomeScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScrollView
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.text} />
+          }
           contentContainerStyle={{ paddingBottom: listBottomPadding }}>
           <View style={styles.titleRow}>
             <ThemedText style={styles.title}>Home</ThemedText>
