@@ -13,6 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
+import { ArtistRow, ArtistScreen } from '@/components/artist-screen';
 import { GlassSurface } from '@/components/glass-surface';
 import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { ThemedText } from '@/components/themed-text';
@@ -21,7 +22,12 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
-import { searchTracks, type TrackSummary } from '@/lib/music';
+import {
+  searchArtists,
+  searchTracks,
+  type ArtistSummary,
+  type TrackSummary,
+} from '@/lib/music';
 import {
   getQueueSnapshot,
   playTrack,
@@ -36,11 +42,20 @@ const MINI_PLAYER_HEIGHT = MINI_ART_SIZE + Spacing.two * 2;
 /** Breathing room between the mini player and the tab bar under it. */
 const MINI_PLAYER_GAP = 8;
 
+const SCOPES = [
+  { key: 'songs', label: 'Songs' },
+  { key: 'artists', label: 'Artists' },
+] as const;
+type Scope = (typeof SCOPES)[number]['key'];
+
 export default function HomeScreen() {
   const theme = useTheme();
   const safeAreaInsets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<Scope>('songs');
   const [results, setResults] = useState<TrackSummary[]>([]);
+  const [artists, setArtists] = useState<ArtistSummary[]>([]);
+  const [openArtist, setOpenArtist] = useState<ArtistSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -77,42 +92,62 @@ export default function HomeScreen() {
   // copy would have to be manually un-set again and could linger stale.
   const displayedError = playbackErrorMessage ?? error;
 
-  const runSearch = useCallback(async () => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setResults(await searchTracks(trimmed));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Search failed');
-    } finally {
-      setLoading(false);
-    }
-  }, [query]);
+  const runSearch = useCallback(
+    async (searchScope: Scope = scope) => {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      setLoading(true);
+      setError(null);
+      try {
+        if (searchScope === 'artists') {
+          setArtists(await searchArtists(trimmed));
+        } else {
+          setResults(await searchTracks(trimmed));
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Search failed');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [query, scope]
+  );
 
-  const onSelectTrack = useCallback(async (track: TrackSummary, index: number) => {
+  // Switching scope re-runs the current query rather than leaving the previous
+  // scope's results on screen under the wrong heading.
+  const onSelectScope = useCallback(
+    (next: Scope) => {
+      setScope(next);
+      if (query.trim()) runSearch(next);
+    },
+    [query, runSearch]
+  );
+
+  const onSelectTrack = useCallback(
+    async (track: TrackSummary, index: number, queueTracks: TrackSummary[]) => {
     // Covers the stretch before the player has a track at all: resolving the
     // stream takes a moment, and the player's own state is still whatever the
     // previous track left behind until then.
-    setResolving(true);
-    setError(null);
-    // Warm the full-size artwork while the stream resolves, so opening the
-    // now playing screen isn't the moment a ~400KB download starts.
-    const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
-    if (fullArt) Image.prefetch(fullArt).catch(() => {});
-    try {
+      setResolving(true);
+      setError(null);
+      // Warm the full-size artwork while the stream resolves, so opening the
+      // now playing screen isn't the moment a ~400KB download starts.
+      const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
+      if (fullArt) Image.prefetch(fullArt).catch(() => {});
+      try {
       await playTrack(track, {
-        queue: results,
+        queue: queueTracks,
         index,
-        onDiagnostic: (message) => console.log('Playback diagnostic:', message),
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Playback failed');
-    } finally {
-      setResolving(false);
-    }
-  }, [results]);
+          onDiagnostic: (message) => console.log('Playback diagnostic:', message),
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Playback failed');
+      } finally {
+        setResolving(false);
+      }
+    },
+    []
+  );
 
   // On iOS the tab bar belongs to a UITabBarController, and UIKit already
   // reports its height (plus the home indicator) in this screen's safe area
@@ -143,7 +178,7 @@ export default function HomeScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={runSearch}
+            onSubmitEditing={() => runSearch()}
             placeholder="Songs, artists"
             placeholderTextColor={theme.textSecondary}
             returnKeyType="search"
@@ -179,6 +214,54 @@ export default function HomeScreen() {
           </View>
         )}
 
+        <View style={styles.scopeRow}>
+          {SCOPES.map((option) => {
+            const selected = option.key === scope;
+            return (
+              <Pressable
+                key={option.key}
+                onPress={() => onSelectScope(option.key)}
+                style={({ pressed }) => [
+                  styles.scopeChip,
+                  {
+                    backgroundColor: selected ? theme.accent : theme.backgroundElement,
+                  },
+                  pressed && styles.pressed,
+                ]}>
+                <ThemedText
+                  type="smallBold"
+                  style={{ color: selected ? theme.accentText : theme.text }}>
+                  {option.label}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {scope === 'artists' ? (
+          <FlatList
+            data={artists}
+            keyExtractor={(item) => item.id}
+            style={styles.list}
+            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            keyboardShouldPersistTaps="handled"
+            ItemSeparatorComponent={() => (
+              <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
+            )}
+            ListEmptyComponent={
+              !loading ? (
+                <View style={styles.emptyState}>
+                  <ThemedText themeColor="textSecondary">
+                    {query.trim() ? 'No artists found' : 'Search for an artist'}
+                  </ThemedText>
+                </View>
+              ) : null
+            }
+            renderItem={({ item }) => (
+              <ArtistRow artist={item} onPress={() => setOpenArtist(item)} />
+            )}
+          />
+        ) : (
         <FlatList
           data={results}
           keyExtractor={(item) => item.videoId}
@@ -202,7 +285,7 @@ export default function HomeScreen() {
             const duration = formatDuration(item.durationSeconds);
             return (
               <Pressable
-                onPress={() => onSelectTrack(item, index)}
+                onPress={() => onSelectTrack(item, index, results)}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                 {item.thumbnailUrl ? (
                   <Image
@@ -233,7 +316,7 @@ export default function HomeScreen() {
             );
           }}
         />
-
+        )}
       </SafeAreaView>
 
       {activeTrack && (
@@ -285,6 +368,12 @@ export default function HomeScreen() {
         </View>
       )}
 
+      <ArtistScreen
+        artist={openArtist}
+        onClose={() => setOpenArtist(null)}
+        onSelectTrack={onSelectTrack}
+      />
+
       <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
     </ThemedView>
   );
@@ -328,6 +417,15 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
+  },
+  scopeRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  scopeChip: {
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
   },
   separator: {
     height: StyleSheet.hairlineWidth,

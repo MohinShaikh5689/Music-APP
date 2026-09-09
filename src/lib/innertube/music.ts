@@ -11,6 +11,13 @@ export interface TrackSummary {
   thumbnailUrl?: string;
 }
 
+export interface ArtistSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -20,20 +27,56 @@ export interface StreamResolution {
   approxDurationMs?: number;
 }
 
+/** Song search results and an artist's top songs are the same node shape. */
+function toTrackSummary(item: any): TrackSummary {
+  return {
+    videoId: item.id!,
+    title: item.title!,
+    artist: item.artists?.map((a: { name: string }) => a.name).join(', ') ?? 'Unknown artist',
+    album: item.album?.name,
+    durationSeconds: item.duration?.seconds,
+    thumbnailUrl: item.thumbnails?.at(-1)?.url,
+  };
+}
+
 export async function searchTracks(query: string): Promise<TrackSummary[]> {
   const yt = await getClient();
   const results = await yt.music.search(query, { type: 'song' });
 
   return (results.songs?.contents ?? [])
     .filter((item) => item.id && item.title)
+    .map(toTrackSummary);
+}
+
+export async function searchArtists(query: string): Promise<ArtistSummary[]> {
+  const yt = await getClient();
+  const results = await yt.music.search(query, { type: 'artist' });
+
+  return (results.artists?.contents ?? [])
+    .filter((item) => item.id && item.name)
     .map((item) => ({
-      videoId: item.id!,
-      title: item.title!,
-      artist: item.artists?.map((a) => a.name).join(', ') ?? 'Unknown artist',
-      album: item.album?.name,
-      durationSeconds: item.duration?.seconds,
+      id: item.id!,
+      name: item.name!,
+      subtitle: item.subtitle?.text,
       thumbnailUrl: item.thumbnails?.at(-1)?.url,
     }));
+}
+
+/**
+ * An artist page is a list of shelves: the plain MusicShelf is "Top songs",
+ * the carousels are albums, videos and playlists. Only the songs are returned,
+ * since those are the only thing this app can play.
+ */
+export async function getArtistTracks(artistId: string): Promise<TrackSummary[]> {
+  const yt = await getClient();
+  const artist = await yt.music.getArtist(artistId);
+  const shelf = artist.sections?.find((section) => section.type === 'MusicShelf') as
+    | { contents?: any[] }
+    | undefined;
+
+  return (shelf?.contents ?? [])
+    .filter((item) => item.id && item.title)
+    .map(toTrackSummary);
 }
 
 export async function resolveStream(videoId: string): Promise<StreamResolution> {

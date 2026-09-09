@@ -16,6 +16,13 @@ export interface TrackSummary {
   thumbnailUrl?: string;
 }
 
+export interface ArtistSummary {
+  id: string;
+  name: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -28,6 +35,20 @@ export interface StreamResolution {
 export async function searchTracks(query: string): Promise<TrackSummary[]> {
   const res = await fetch(`${API_BASE_URL}/search?q=${encodeURIComponent(query)}`);
   if (!res.ok) throw new Error(`Search failed with status ${res.status}`);
+  const data = (await res.json()) as { tracks: TrackSummary[] };
+  return data.tracks;
+}
+
+export async function searchArtists(query: string): Promise<ArtistSummary[]> {
+  const res = await fetch(`${API_BASE_URL}/search/artists?q=${encodeURIComponent(query)}`);
+  if (!res.ok) throw new Error(`Artist search failed with status ${res.status}`);
+  const data = (await res.json()) as { artists: ArtistSummary[] };
+  return data.artists;
+}
+
+export async function getArtistTracks(artistId: string): Promise<TrackSummary[]> {
+  const res = await fetch(`${API_BASE_URL}/artist/${encodeURIComponent(artistId)}`);
+  if (!res.ok) throw new Error(`Artist lookup failed with status ${res.status}`);
   const data = (await res.json()) as { tracks: TrackSummary[] };
   return data.tracks;
 }
