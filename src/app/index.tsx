@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
 import { NowPlayingScreen } from '@/components/now-playing-screen';
@@ -27,6 +27,7 @@ const MINI_ART_SIZE = 44;
 
 export default function HomeScreen() {
   const theme = useTheme();
+  const safeAreaInsets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<TrackSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -91,7 +92,15 @@ export default function HomeScreen() {
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      {/* The bottom edge is excluded from SafeAreaView and reserved manually,
+          because the tab bar sits *below* the home indicator: the mini player
+          has to clear both, not just one. Same convention as explore.tsx. */}
+      <SafeAreaView
+        style={[
+          styles.safeArea,
+          { paddingBottom: safeAreaInsets.bottom + BottomTabInset + Spacing.two },
+        ]}
+        edges={['top', 'left', 'right']}>
         <ThemedText style={styles.title}>Search</ThemedText>
 
         <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
@@ -258,7 +267,6 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: Spacing.three,
     gap: Spacing.two,
-    paddingBottom: BottomTabInset + Spacing.two,
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
