@@ -22,6 +22,7 @@ import TrackPlayer, {
 
 import { ArtworkBackdrop } from '@/components/artwork-backdrop';
 import { Slider } from '@/components/slider';
+import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -55,6 +56,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
 
   const [mode, setMode] = useState<PanelMode>('artwork');
+  const [addingToPlaylist, setAddingToPlaylist] = useState(false);
+  // The player's own track carries only what the lock screen needs; the queue
+  // holds the full record, which is what a playlist row is made of.
+  const queuedTrack = queue.tracks[queue.index] ?? null;
   // Keyed by video id rather than cleared in an effect, so lyrics from the
   // previous track can never be shown against the current one and every
   // setState happens in an async callback.
@@ -413,7 +418,11 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
               size={14}
               tintColor={theme.textSecondary}
-              fallback={<ThemedText type="small" themeColor="textSecondary">🔈</ThemedText>}
+              fallback={
+                <ThemedText type="small" themeColor="textSecondary">
+                  🔈
+                </ThemedText>
+              }
             />
             <View style={styles.volumeSlider}>
               <Slider value={volume} onDrag={onVolumeDrag} onComplete={onVolumeComplete} />
@@ -422,7 +431,11 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
               size={14}
               tintColor={theme.textSecondary}
-              fallback={<ThemedText type="small" themeColor="textSecondary">🔊</ThemedText>}
+              fallback={
+                <ThemedText type="small" themeColor="textSecondary">
+                  🔊
+                </ThemedText>
+              }
             />
           </View>
 
@@ -431,6 +444,20 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               track has some - neither source has them for plenty of tracks, and
               a dead toggle is worse than no toggle. */}
           <View style={styles.footerRow}>
+            <Pressable
+              onPress={() => setAddingToPlaylist(true)}
+              disabled={!queuedTrack}
+              hitSlop={16}
+              accessibilityLabel="Add to a playlist"
+              style={({ pressed }) => pressed && styles.pressed}>
+              <SymbolView
+                name={{ ios: 'plus.circle', android: 'playlist_add', web: 'playlist_add' }}
+                size={28}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">＋</ThemedText>}
+              />
+            </Pressable>
+
             {lyricsPending ? (
               <ActivityIndicator size="small" color={theme.textSecondary} />
             ) : lyrics ? (
@@ -478,6 +505,12 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             </View>
           )}
         </SafeAreaView>
+
+        <AddToPlaylistSheet
+          visible={addingToPlaylist}
+          onClose={() => setAddingToPlaylist(false)}
+          track={queuedTrack}
+        />
       </ThemedView>
     </Modal>
   );

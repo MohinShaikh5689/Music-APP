@@ -5,6 +5,8 @@ export {
   searchTracks,
   searchArtists,
   getArtist,
+  getHomeFeed,
+  getYouTubePlaylistTracks,
   getAlbumTracks,
   resolveStream,
   fetchLyrics,
@@ -14,6 +16,8 @@ export type {
   ArtistSummary,
   AlbumSummary,
   ArtistDetail,
+  HomeItem,
+  HomeShelf,
   StreamResolution,
 } from './api';
 export type { Lyrics, SyncedLine } from './lyrics';

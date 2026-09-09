@@ -7,6 +7,8 @@ export {
   searchTracks,
   searchArtists,
   getArtist,
+  getHomeFeed,
+  getYouTubePlaylistTracks,
   getAlbumTracks,
   resolveStream,
   fetchLyrics,
@@ -16,6 +18,8 @@ export type {
   ArtistSummary,
   AlbumSummary,
   ArtistDetail,
+  HomeItem,
+  HomeShelf,
   StreamResolution,
 } from './innertube/music';
 export type { Lyrics, SyncedLine } from './lyrics';

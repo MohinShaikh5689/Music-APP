@@ -34,6 +34,20 @@ export interface ArtistDetail {
   albums: AlbumSummary[];
 }
 
+/** A card on the home page: an album or a playlist, both playable. */
+export interface HomeItem {
+  id: string;
+  kind: 'album' | 'playlist';
+  title: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
+export interface HomeShelf {
+  title: string;
+  items: HomeItem[];
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -148,6 +162,50 @@ export async function getArtist(artistId: string): Promise<ArtistDetail> {
 }
 
 /**
+ * YouTube Music's own home page: shelves of albums and playlists. Signed out,
+ * which is what this is, there are no personalised picks - so everything here
+ * is something to browse rather than something already chosen.
+ */
+export async function getHomeFeed(): Promise<HomeShelf[]> {
+  const yt = await getClient();
+  const home = await yt.music.getHomeFeed();
+
+  const shelves: HomeShelf[] = [];
+  for (const section of (home as any).sections ?? []) {
+    const title = section?.header?.title?.text ?? section?.title?.text;
+    if (!title) continue;
+    const items: HomeItem[] = [];
+    for (const item of section.contents ?? []) {
+      const kind = item?.item_type;
+      if ((kind !== 'album' && kind !== 'playlist') || !item.id) continue;
+      items.push({
+        id: item.id,
+        kind,
+        title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
+        subtitle:
+          item.subtitle?.text ?? item.artists?.map((a: { name: string }) => a.name).join(', '),
+        thumbnailUrl: largestThumbnail(item),
+      });
+    }
+    if (items.length) shelves.push({ title, items });
+  }
+  return shelves;
+}
+
+/**
+ * The songs on one of YouTube's own playlists, for the home page's cards.
+ * Named for its source to keep it apart from the user's playlists, which live
+ * in Supabase.
+ */
+export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+  const yt = await getClient();
+  const playlist = await yt.music.getPlaylist(playlistId);
+  return ((playlist as any).items ?? (playlist as any).contents ?? [])
+    .filter((item: any) => item?.id && item?.title)
+    .map(toTrackSummary);
+}
+
+/**
  * Album track nodes carry no artist or artwork of their own - both are
  * inherited from the album - so the caller supplies them.
  */
@@ -210,7 +268,9 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
  * own, which are plain text with no timestamps and so can only be read, not
  * followed. Plenty of tracks have neither.
  */
-export async function fetchLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
+export async function fetchLyrics(
+  query: LyricsQuery & { videoId: string }
+): Promise<Lyrics | null> {
   const synced = await fetchLrclibLyrics(query);
   if (synced) return synced;
 
