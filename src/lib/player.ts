@@ -1,13 +1,9 @@
 import { Platform } from 'react-native';
 import TrackPlayer, { Capability, Event, IOSCategory, State } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
-import { artworkUrl } from './artwork';
+import { artworkUrl, FULL_ART_PX } from './artwork';
 import { createHlsSourceUrl } from './hls-source';
 import { resolveStream, type TrackSummary } from './music';
-
-// Feeds the iOS lock screen and Dynamic Island, which render it far larger
-// than any in-app thumbnail.
-const LOCK_SCREEN_ART_PX = 1080;
 
 let setupPromise: Promise<void> | null = null;
 
@@ -103,7 +99,7 @@ export function recoverFromPlaybackError(): Promise<boolean> {
         title: track.title,
         artist: track.artist,
         album: track.album,
-        artwork: artworkUrl(track.thumbnailUrl, LOCK_SCREEN_ART_PX),
+        artwork: artworkUrl(track.thumbnailUrl, FULL_ART_PX),
         duration: track.durationSeconds,
       });
       if (resumeAt > 1) await TrackPlayer.seekTo(resumeAt);
@@ -205,7 +201,7 @@ export async function playTrack(
     title: track.title,
     artist: track.artist,
     album: track.album,
-    artwork: artworkUrl(track.thumbnailUrl, LOCK_SCREEN_ART_PX),
+    artwork: artworkUrl(track.thumbnailUrl, FULL_ART_PX),
     duration: track.durationSeconds,
   });
   await TrackPlayer.play();

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  PixelRatio,
   Pressable,
   StyleSheet,
   TextInput,
@@ -18,15 +17,10 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { artworkUrl } from '@/lib/artwork';
+import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { searchTracks, type TrackSummary } from '@/lib/music';
 import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
-
-// Thumbnails are requested at device pixels, not layout points: the raw
-// search result is only 120px wide and looked soft even at these sizes.
-const LIST_ART_PX = Math.ceil(52 * PixelRatio.get());
-const MINI_ART_PX = Math.ceil(44 * PixelRatio.get());
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -82,6 +76,10 @@ export default function HomeScreen() {
     setBuffering(true);
     setError(null);
     setDiagnostic(null);
+    // Warm the full-size artwork while the stream resolves, so opening the
+    // now playing screen isn't the moment a ~400KB download starts.
+    const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
+    if (fullArt) Image.prefetch(fullArt).catch(() => {});
     try {
       await playTrack(track, (message) => {
         console.log('Playback diagnostic:', message);
@@ -173,7 +171,7 @@ export default function HomeScreen() {
                 ]}>
                 {item.thumbnailUrl ? (
                   <Image
-                    source={{ uri: artworkUrl(item.thumbnailUrl, LIST_ART_PX) }}
+                    source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
                     contentFit="cover"
                     style={styles.thumbnail}
                   />
@@ -208,7 +206,7 @@ export default function HomeScreen() {
             style={[styles.nowPlaying, { backgroundColor: theme.backgroundElement }]}>
             {activeTrack.thumbnailUrl ? (
               <Image
-                source={{ uri: artworkUrl(activeTrack.thumbnailUrl, MINI_ART_PX) }}
+                source={{ uri: artworkUrl(activeTrack.thumbnailUrl, THUMB_ART_PX) }}
                 contentFit="cover"
                 style={styles.nowPlayingArt}
               />

@@ -7,6 +7,21 @@
 const SIZE_BUCKETS = [120, 240, 480, 720, 1080, 1200];
 
 /**
+ * Rendition used by the full-screen player and the iOS lock screen. Fixed
+ * rather than derived from the exact view size so that prefetching, rendering
+ * and the lock screen all request the *same* URL and therefore share one
+ * download and one cache entry.
+ */
+export const FULL_ART_PX = 1080;
+
+/**
+ * Rendition used by the list rows and mini bar. Also serves as the player
+ * screen's placeholder: by the time a track is playing this one is already
+ * cached, so the big artwork can fade in over it instead of over nothing.
+ */
+export const THUMB_ART_PX = 240;
+
+/**
  * Rewrites a Google image CDN URL to the smallest rendition at least
  * `pixelSize` across. Snapping to buckets rather than using the exact size
  * keeps the URL identical across surfaces that need similar sizes, so the

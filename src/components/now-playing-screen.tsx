@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Modal,
   Platform,
-  PixelRatio,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -19,7 +18,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { artworkUrl } from '@/lib/artwork';
+import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { togglePlayback } from '@/lib/player';
 
 const SKIP_SECONDS = 10;
@@ -61,6 +60,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
       visible={visible}
       animationType="slide"
       presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+      // Without this UIKit marks the sheet as non-dismissable, so a swipe down
+      // rubber-bands back and the screen appears to ignore you. onRequestClose
+      // is what receives that gesture; onDismiss covers the older iOS path.
+      allowSwipeDismissal
       onRequestClose={onClose}
       onDismiss={onClose}>
       <ThemedView style={styles.container}>
@@ -88,9 +91,12 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
           <View style={styles.artworkArea}>
             {track?.artwork ? (
               <Image
-                source={{
-                  uri: artworkUrl(track.artwork as string, artSize * PixelRatio.get()),
-                }}
+                source={{ uri: artworkUrl(track.artwork as string, FULL_ART_PX) }}
+                // The list/mini-bar rendition is already on disk, so it paints
+                // immediately and the full-size image (~400KB) fades in over
+                // it rather than leaving the screen blank while it downloads.
+                placeholder={{ uri: artworkUrl(track.artwork as string, THUMB_ART_PX) }}
+                placeholderContentFit="cover"
                 contentFit="cover"
                 transition={200}
                 style={[styles.artwork, { width: artSize, height: artSize }]}
