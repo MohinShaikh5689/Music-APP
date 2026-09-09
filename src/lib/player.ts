@@ -146,6 +146,20 @@ export async function playOrRecover(): Promise<void> {
   await TrackPlayer.play();
 }
 
+/**
+ * Shared by the mini bar and the now playing screen. Reads the live state
+ * rather than trusting a rendered `isPlaying` flag, which can be a frame stale
+ * on a fast double tap, and resumes through the recovery path.
+ */
+export async function togglePlayback(): Promise<void> {
+  const { state } = await TrackPlayer.getPlaybackState();
+  if (state === State.Playing) {
+    await TrackPlayer.pause();
+  } else {
+    await playOrRecover();
+  }
+}
+
 export async function playTrack(
   track: TrackSummary,
   onDiagnostic?: (message: string) => void

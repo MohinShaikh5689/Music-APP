@@ -10,21 +10,16 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import TrackPlayer, { State, usePlaybackState } from 'react-native-track-player';
+import { State, usePlaybackState } from 'react-native-track-player';
 
+import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { formatDuration } from '@/lib/format-duration';
 import { searchTracks, type TrackSummary } from '@/lib/music';
-import { playTrack, setupPlayer } from '@/lib/player';
-
-function formatDuration(totalSeconds?: number): string | null {
-  if (!totalSeconds) return null;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.round(totalSeconds % 60);
-  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
+import { playTrack, setupPlayer, togglePlayback } from '@/lib/player';
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -35,6 +30,7 @@ export default function HomeScreen() {
   const [activeTrack, setActiveTrack] = useState<TrackSummary | null>(null);
   const [buffering, setBuffering] = useState(false);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
+  const [playerVisible, setPlayerVisible] = useState(false);
   const playbackState = usePlaybackState();
   const isPlaying = playbackState.state === State.Playing;
   const playbackErrorMessage =
@@ -48,21 +44,16 @@ export default function HomeScreen() {
 
   // TrackPlayer.play() resolving only means "the command was accepted," not
   // "audio is actually flowing" - a bad/expired URL or unsupported format
-  // fails asynchronously afterward with no thrown exception, so this is the
-  // only place that failure ever surfaces.
+  // fails asynchronously afterward with no thrown exception, so the player's
+  // own state is the only place that failure ever surfaces.
   useEffect(() => {
-    if (playbackErrorMessage) {
-      console.error('Playback error:', playbackErrorMessage);
-      setError(playbackErrorMessage);
-      setBuffering(false);
-    }
+    if (playbackErrorMessage) console.error('Playback error:', playbackErrorMessage);
   }, [playbackErrorMessage]);
 
-  // The playback service recovers from stream failures by loading a fresh
-  // URL; once audio is flowing again the stale error banner should go.
-  useEffect(() => {
-    if (isPlaying) setError(null);
-  }, [isPlaying]);
+  // Derived rather than mirrored into state via an effect: the player's error
+  // clears itself once the service recovers onto a fresh stream URL, so a
+  // copy would have to be manually un-set again and could linger stale.
+  const displayedError = playbackErrorMessage ?? error;
 
   const runSearch = useCallback(async () => {
     const trimmed = query.trim();
@@ -97,12 +88,8 @@ export default function HomeScreen() {
   }, []);
 
   const togglePlayPause = useCallback(async () => {
-    if (isPlaying) {
-      await TrackPlayer.pause();
-    } else {
-      await TrackPlayer.play();
-    }
-  }, [isPlaying]);
+    await togglePlayback();
+  }, []);
 
   return (
     <ThemedView style={styles.container}>
@@ -135,10 +122,10 @@ export default function HomeScreen() {
           {loading && <ActivityIndicator size="small" color={theme.accent} />}
         </View>
 
-        {error && (
+        {displayedError && (
           <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
             <ThemedText type="small" style={{ color: theme.danger }}>
-              {error}
+              {displayedError}
             </ThemedText>
           </View>
         )}
@@ -205,7 +192,8 @@ export default function HomeScreen() {
 
         {activeTrack && (
           <Pressable
-            onPress={togglePlayPause}
+            onPress={() => setPlayerVisible(true)}
+            accessibilityLabel="Open now playing"
             style={[styles.nowPlaying, { backgroundColor: theme.backgroundElement }]}>
             {activeTrack.thumbnailUrl ? (
               <Image source={{ uri: activeTrack.thumbnailUrl }} style={styles.nowPlayingArt} />
@@ -222,7 +210,10 @@ export default function HomeScreen() {
                 {activeTrack.artist}
               </ThemedText>
             </View>
-            <View style={[styles.playButton, { backgroundColor: theme.accent }]}>
+            <Pressable
+              onPress={togglePlayPause}
+              accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+              style={[styles.playButton, { backgroundColor: theme.accent }]}>
               {buffering ? (
                 <ActivityIndicator size="small" color={theme.accentText} />
               ) : (
@@ -241,9 +232,11 @@ export default function HomeScreen() {
                   }
                 />
               )}
-            </View>
+            </Pressable>
           </Pressable>
         )}
+
+        <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
       </SafeAreaView>
     </ThemedView>
   );
