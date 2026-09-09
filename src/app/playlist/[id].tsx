@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -21,6 +21,7 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
+import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
 import { playTrack } from '@/lib/player';
 import {
@@ -32,8 +33,12 @@ import {
   setPlaylistImage,
 } from '@/lib/playlists';
 
+/** The cover is the centrepiece here, so it takes most of the width. */
+const COVER = 240;
+
 export default function PlaylistPage() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id: string; name?: string; imageUrl?: string }>();
   const playlistId = params.id;
   // Null until the first load lands; see the same note on the library screen.
@@ -47,6 +52,7 @@ export default function PlaylistPage() {
   const [draftUrl, setDraftUrl] = useState('');
   const [savingImage, setSavingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
+  const [createdAt, setCreatedAt] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -55,7 +61,9 @@ export default function PlaylistPage() {
     let cancelled = false;
     getPlaylist(playlistId)
       .then((playlist) => {
-        if (!cancelled && playlist) setImageUrl(playlist.imageUrl);
+        if (cancelled || !playlist) return;
+        setImageUrl(playlist.imageUrl);
+        setCreatedAt(playlist.createdAt);
       })
       .catch(() => {});
 
@@ -95,6 +103,16 @@ export default function PlaylistPage() {
     },
     [tracks]
   );
+
+  const onShuffle = useCallback(() => {
+    if (!tracks?.length) return;
+    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+    const art = artworkUrl(shuffled[0].thumbnailUrl, FULL_ART_PX);
+    if (art) Image.prefetch(art).catch(() => {});
+    playTrack(shuffled[0], { queue: shuffled, index: 0 }).catch((err) =>
+      setError(err instanceof Error ? err.message : 'Playback failed')
+    );
+  }, [tracks]);
 
   const onRemove = useCallback(
     async (videoId: string) => {
@@ -151,35 +169,93 @@ export default function PlaylistPage() {
     ]);
   }, [playlistId]);
 
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => router.back()}
-            hitSlop={12}
-            accessibilityLabel="Back"
-            style={({ pressed }) => [styles.back, pressed && styles.pressed]}>
+  // Scrolls away with the songs, the way a detail screen does - only the
+  // back and delete controls stay put.
+  const header = (
+    <>
+      <Pressable
+        onPress={() => {
+          setDraftUrl(imageUrl ?? '');
+          setImageError(null);
+          setEditingImage(true);
+        }}
+        accessibilityLabel="Change cover"
+        style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
+        {imageUrl ? (
+          <Image
+            source={{ uri: imageUrl }}
+            contentFit="cover"
+            style={styles.coverArt}
+            // A link that passed the check can still fail later - moved,
+            // expired, or a host that refuses to serve it to an app.
+            onError={() => setImageError('That cover would not load.')}
+          />
+        ) : (
+          <View
+            style={[
+              styles.coverArt,
+              styles.coverEmpty,
+              { backgroundColor: theme.backgroundElement },
+            ]}>
             <SymbolView
-              name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-              size={18}
-              tintColor={theme.accent}
-              fallback={<ThemedText style={{ color: theme.accent }}>‹</ThemedText>}
+              name={{ ios: 'photo', android: 'image', web: 'image' }}
+              size={32}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText themeColor="textSecondary">▦</ThemedText>}
             />
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Library
+            <ThemedText type="small" themeColor="textSecondary">
+              Add a cover
             </ThemedText>
-          </Pressable>
+          </View>
+        )}
+      </Pressable>
 
-          <Pressable
-            onPress={onDelete}
-            hitSlop={10}
-            style={({ pressed }) => pressed && styles.pressed}>
-            <ThemedText type="smallBold" style={{ color: theme.danger }}>
-              Delete
-            </ThemedText>
-          </Pressable>
-        </View>
+      <ThemedText style={styles.title} numberOfLines={2}>
+        {params.name ?? 'Playlist'}
+      </ThemedText>
+      <ThemedText style={styles.subtitle} themeColor="textSecondary">
+        {tracks?.length === 1 ? '1 song' : `${tracks?.length ?? 0} songs`}
+      </ThemedText>
+      {relativeTime(createdAt) ? (
+        <ThemedText type="small" themeColor="textSecondary" style={styles.stamp}>
+          Made {relativeTime(createdAt)}
+        </ThemedText>
+      ) : null}
+
+      <View style={styles.actions}>
+        <Pressable
+          onPress={onShuffle}
+          disabled={!tracks?.length}
+          accessibilityLabel="Shuffle"
+          style={({ pressed }) => [
+            styles.circle,
+            { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+            size={20}
+            tintColor={theme.text}
+            fallback={<ThemedText>⤨</ThemedText>}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={() => onPlay(0)}
+          disabled={!tracks?.length}
+          style={({ pressed }) => [
+            styles.playButton,
+            { backgroundColor: theme.text, opacity: tracks?.length ? 1 : 0.4 },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+            size={20}
+            tintColor={theme.background}
+            fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
+          />
+          <ThemedText style={[styles.playLabel, { color: theme.background }]}>Play</ThemedText>
+        </Pressable>
 
         <Pressable
           onPress={() => {
@@ -188,77 +264,77 @@ export default function PlaylistPage() {
             setEditingImage(true);
           }}
           accessibilityLabel="Change cover"
-          style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
-          {imageUrl ? (
-            <Image
-              source={{ uri: imageUrl }}
-              contentFit="cover"
-              style={styles.coverArt}
-              // A link that passed the check can still fail later - moved,
-              // expired, or a host that refuses to serve it to an app.
-              onError={() => setImageError('That cover would not load.')}
-            />
-          ) : (
-            <View
-              style={[
-                styles.coverArt,
-                styles.coverEmpty,
-                { backgroundColor: theme.backgroundElement },
-              ]}>
-              <SymbolView
-                name={{ ios: 'photo', android: 'image', web: 'image' }}
-                size={28}
-                tintColor={theme.textSecondary}
-                fallback={<ThemedText themeColor="textSecondary">▦</ThemedText>}
-              />
-              <ThemedText type="small" themeColor="textSecondary">
-                Add a cover
-              </ThemedText>
-            </View>
-          )}
+          style={({ pressed }) => [
+            styles.circle,
+            { backgroundColor: theme.backgroundElement },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'photo', android: 'image', web: 'image' }}
+            size={20}
+            tintColor={theme.text}
+            fallback={<ThemedText>▦</ThemedText>}
+          />
         </Pressable>
+      </View>
 
-        <ThemedText style={styles.title} numberOfLines={2}>
-          {params.name ?? 'Playlist'}
-        </ThemedText>
+      {error ? (
+        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+          <ThemedText type="small" style={{ color: theme.danger }}>
+            {error}
+          </ThemedText>
+        </View>
+      ) : null}
+    </>
+  );
 
-        <View style={styles.actions}>
+  return (
+    <ThemedView style={styles.container}>
+      <View style={[styles.page, { paddingTop: insets.top + Spacing.two }]}>
+        {/* Circular controls floating over the page, the way a music app's
+            detail screen does it, rather than a title bar. */}
+        <View style={styles.topBar}>
           <Pressable
-            onPress={() => onPlay(0)}
-            disabled={!tracks?.length}
+            onPress={() => router.back()}
+            hitSlop={12}
+            accessibilityLabel="Back"
             style={({ pressed }) => [
-              styles.playButton,
-              { backgroundColor: theme.accent, opacity: tracks?.length ? 1 : 0.4 },
+              styles.circle,
+              { backgroundColor: theme.backgroundElement },
               pressed && styles.pressed,
             ]}>
             <SymbolView
-              name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+              name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
               size={18}
-              tintColor={theme.accentText}
-              fallback={<ThemedText style={{ color: theme.accentText }}>▶</ThemedText>}
+              tintColor={theme.text}
+              fallback={<ThemedText>‹</ThemedText>}
             />
-            <ThemedText type="smallBold" style={{ color: theme.accentText }}>
-              Play
-            </ThemedText>
           </Pressable>
-          <ThemedText type="small" themeColor="textSecondary">
-            {tracks?.length === 1 ? '1 song' : `${tracks?.length ?? 0} songs`}
-          </ThemedText>
-        </View>
 
-        {error ? (
-          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-            <ThemedText type="small" style={{ color: theme.danger }}>
-              {error}
-            </ThemedText>
-          </View>
-        ) : null}
+          <Pressable
+            onPress={onDelete}
+            hitSlop={12}
+            accessibilityLabel="Delete playlist"
+            style={({ pressed }) => [
+              styles.circle,
+              { backgroundColor: theme.backgroundElement },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={{ ios: 'trash', android: 'delete', web: 'delete' }}
+              size={18}
+              tintColor={theme.danger}
+              fallback={<ThemedText style={{ color: theme.danger }}>🗑</ThemedText>}
+            />
+          </Pressable>
+        </View>
 
         <FlatList
           data={tracks ?? []}
           keyExtractor={(item) => item.videoId}
           style={styles.list}
           contentContainerStyle={{ paddingBottom: listBottomPadding }}
+          ListHeaderComponent={header}
           refreshing={refreshing}
           onRefresh={refresh}
           ItemSeparatorComponent={() => (
@@ -310,7 +386,7 @@ export default function PlaylistPage() {
             </Pressable>
           )}
         />
-      </SafeAreaView>
+      </View>
 
       <Modal
         visible={editingImage}
@@ -374,36 +450,81 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  safeArea: {
+  page: {
     flex: 1,
     paddingHorizontal: Spacing.three,
-    gap: Spacing.two,
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
   },
-  header: {
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
   },
-  back: {
-    flexDirection: 'row',
+  circle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   cover: {
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
   },
   coverArt: {
-    width: 140,
-    height: 140,
-    borderRadius: Spacing.two,
+    width: COVER,
+    height: COVER,
+    borderRadius: Spacing.two + 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
   },
   coverEmpty: {
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.one,
+  },
+  title: {
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '800',
+    textAlign: 'center',
+    paddingTop: Spacing.three,
+  },
+  subtitle: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  stamp: {
+    textAlign: 'center',
+    paddingTop: 2,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  playButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+    borderRadius: 999,
+    minWidth: 180,
+    height: 52,
+  },
+  playLabel: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
   },
   scrim: {
     position: 'absolute',
@@ -442,24 +563,6 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: Spacing.four,
     paddingTop: Spacing.one,
-  },
-  title: {
-    fontSize: 32,
-    lineHeight: 40,
-    fontWeight: '700',
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-  },
-  playButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: 999,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
   },
   errorBanner: {
     borderRadius: Spacing.two,
