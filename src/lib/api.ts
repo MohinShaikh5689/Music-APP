@@ -38,6 +38,19 @@ export interface ArtistDetail {
   albums: AlbumSummary[];
 }
 
+export interface HomeItem {
+  id: string;
+  kind: 'album' | 'playlist';
+  title: string;
+  subtitle?: string;
+  thumbnailUrl?: string;
+}
+
+export interface HomeShelf {
+  title: string;
+  items: HomeItem[];
+}
+
 export interface StreamResolution {
   videoId: string;
   url: string;
@@ -82,6 +95,20 @@ export async function getAlbumTracks(
   return data.tracks;
 }
 
+export async function getHomeFeed(): Promise<HomeShelf[]> {
+  const res = await fetch(`${API_BASE_URL}/home`);
+  if (!res.ok) throw new Error(`Home feed failed with status ${res.status}`);
+  const data = (await res.json()) as { shelves: HomeShelf[] };
+  return data.shelves;
+}
+
+export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
+  const res = await fetch(`${API_BASE_URL}/playlist/${encodeURIComponent(playlistId)}`);
+  if (!res.ok) throw new Error(`Playlist lookup failed with status ${res.status}`);
+  const data = (await res.json()) as { tracks: TrackSummary[] };
+  return data.tracks;
+}
+
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
   const res = await fetch(`${API_BASE_URL}/stream/${videoId}`);
   if (!res.ok) throw new Error(`Stream resolve failed with status ${res.status}`);
@@ -92,6 +119,8 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
  * Web has no on-device InnerTube, so there is no YouTube fallback here - but
  * LRCLIB is a plain public API the browser can call itself.
  */
-export async function fetchLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
+export async function fetchLyrics(
+  query: LyricsQuery & { videoId: string }
+): Promise<Lyrics | null> {
   return fetchLrclibLyrics(query);
 }
