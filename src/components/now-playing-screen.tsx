@@ -31,11 +31,14 @@ import { activeLineIndex } from '@/lib/lyrics';
 import { fetchLyrics, type Lyrics } from '@/lib/music';
 import {
   getQueueSnapshot,
+  playQueueIndex,
   skipToNextTrack,
   skipToPreviousTrack,
   subscribeToQueue,
   togglePlayback,
 } from '@/lib/player';
+
+type PanelMode = 'artwork' | 'lyrics' | 'queue';
 
 interface NowPlayingScreenProps {
   visible: boolean;
@@ -48,8 +51,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const progress = useProgress(250);
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
 
-  const [showLyrics, setShowLyrics] = useState(false);
+  const [mode, setMode] = useState<PanelMode>('artwork');
   // Keyed by video id rather than cleared in an effect, so lyrics from the
   // previous track can never be shown against the current one and every
   // setState happens in an async callback.
@@ -57,15 +61,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
     null
   );
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
-  const lyricsScrollRef = useRef<ScrollView>(null);
-  const lineOffsets = useRef<number[]>([]);
   const [volume, setVolume] = useState(1);
   const lastSentVolume = useRef(1);
-  const { hasPrevious, hasNext } = useSyncExternalStore(
-    subscribeToQueue,
-    getQueueSnapshot,
-    getQueueSnapshot
-  );
+  const lyricsScrollRef = useRef<ScrollView>(null);
+  const lineOffsets = useRef<number[]>([]);
 
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
@@ -103,6 +102,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
   const syncedLines = lyrics?.lines;
   const activeLine = syncedLines ? activeLineIndex(syncedLines, progress.position) : -1;
+  const showLyrics = mode === 'lyrics' && !!lyrics;
+  const showQueue = mode === 'queue';
+  const compact = showLyrics || showQueue;
 
   // Keep the current line in view. Offsets are captured per line on layout, so
   // this works with wrapped lines of differing heights.
@@ -123,10 +125,6 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
       .catch(() => {});
   }, [visible]);
 
-  // Applied continuously while dragging, not just on release - otherwise the
-  // bar moves under your finger with no audible change until you let go, which
-  // reads as a broken control. Quantised so a drag doesn't fire a bridge call
-  // per pixel.
   // Applied straight to the player while dragging, without touching React
   // state: the Slider already tracks the finger internally, so re-rendering
   // this screen on every move only made the drag stutter.
@@ -150,13 +148,15 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
     [progress.duration]
   );
 
-  const artSize = Math.min(width - Spacing.four * 2, height * 0.44, 420);
+  const artSize = Math.min(width - Spacing.four * 2, height * 0.34, 320);
   const fullArt = artworkUrl(track?.artwork as string | undefined, FULL_ART_PX);
   const thumbArt = artworkUrl(track?.artwork as string | undefined, THUMB_ART_PX);
 
-  const shownPosition =
-    scrubRatio != null ? scrubRatio * progress.duration : progress.position;
+  const shownPosition = scrubRatio != null ? scrubRatio * progress.duration : progress.position;
   const remaining = Math.max(progress.duration - shownPosition, 0);
+
+  const togglePanel = (panel: PanelMode) =>
+    setMode((current) => (current === panel ? 'artwork' : panel));
 
   return (
     <Modal
@@ -170,21 +170,27 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
       onRequestClose={onClose}
       onDismiss={onClose}>
       <ThemedView style={styles.container}>
-        {/* Ambient wash from the artwork, as music players tend to do. The
-            scrim is the theme background rather than a fixed dark colour, so
-            text stays readable in either theme. */}
+        {/* A wash of the cover art. React Native has no gradient primitive, so
+            the fade is a heavily blurred cover under a light scrim, weighted
+            towards the bottom to keep the controls legible over bright art. */}
         {thumbArt && (
-          <>
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
             <Image
               source={{ uri: thumbArt }}
-              blurRadius={64}
+              blurRadius={90}
               contentFit="cover"
               style={StyleSheet.absoluteFill}
             />
             <View
-              style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.86 }]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.5 }]}
             />
-          </>
+            <View
+              style={[styles.backdropLower, { backgroundColor: theme.background, opacity: 0.16 }]}
+            />
+            <View
+              style={[styles.backdropLowest, { backgroundColor: theme.background, opacity: 0.2 }]}
+            />
+          </View>
         )}
 
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
@@ -192,32 +198,33 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
           </Pressable>
 
-          {showLyrics && lyrics ? (
+          {compact && (
+            <View style={styles.compactHeader}>
+              {thumbArt ? (
+                <Image source={{ uri: thumbArt }} contentFit="cover" style={styles.compactArt} />
+              ) : (
+                <View style={[styles.compactArt, { backgroundColor: theme.backgroundElement }]} />
+              )}
+              <View style={styles.flexText}>
+                <ThemedText numberOfLines={1} style={styles.compactTitle}>
+                  {title ?? ''}
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                  {artist ?? ''}
+                </ThemedText>
+              </View>
+            </View>
+          )}
+
+          {showLyrics ? (
             <Animated.View
               key="lyrics"
-              style={styles.lyricsArea}
+              style={styles.panel}
               entering={FadeIn.duration(240)}
               exiting={FadeOut.duration(160)}>
-              {/* Compact header while the lyrics have the stage. */}
-              <View style={styles.lyricsHeader}>
-                {thumbArt ? (
-                  <Image source={{ uri: thumbArt }} contentFit="cover" style={styles.lyricsArt} />
-                ) : (
-                  <View style={[styles.lyricsArt, { backgroundColor: theme.backgroundElement }]} />
-                )}
-                <View style={styles.rowText}>
-                  <ThemedText numberOfLines={1} style={styles.lyricsHeaderTitle}>
-                    {track?.title ?? ''}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {track?.artist ?? ''}
-                  </ThemedText>
-                </View>
-              </View>
               <ScrollView
                 ref={lyricsScrollRef}
-                style={styles.lyricsScroll}
-                contentContainerStyle={styles.lyricsContent}
+                contentContainerStyle={styles.panelContent}
                 showsVerticalScrollIndicator={false}>
                 {syncedLines ? (
                   syncedLines.map((line, index) => (
@@ -237,7 +244,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                     </Pressable>
                   ))
                 ) : (
-                  <ThemedText style={styles.lyricsText}>{lyrics.text}</ThemedText>
+                  <ThemedText style={styles.lyricsPlain}>{lyrics.text}</ThemedText>
                 )}
                 {lyrics.source ? (
                   <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
@@ -247,44 +254,100 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                 ) : null}
               </ScrollView>
             </Animated.View>
+          ) : showQueue ? (
+            <Animated.View
+              key="queue"
+              style={styles.panel}
+              entering={FadeIn.duration(240)}
+              exiting={FadeOut.duration(160)}>
+              <ScrollView
+                contentContainerStyle={styles.panelContent}
+                showsVerticalScrollIndicator={false}>
+                {queue.tracks.length === 0 ? (
+                  <ThemedText themeColor="textSecondary">Nothing queued</ThemedText>
+                ) : (
+                  queue.tracks.map((item, index) => {
+                    const isCurrent = index === queue.index;
+                    return (
+                      <Pressable
+                        key={item.videoId}
+                        onPress={() => playQueueIndex(index).catch(() => {})}
+                        style={({ pressed }) => [styles.queueRow, pressed && styles.pressed]}>
+                        <Image
+                          source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                          contentFit="cover"
+                          style={styles.queueArt}
+                        />
+                        <View style={styles.flexText}>
+                          <ThemedText
+                            numberOfLines={1}
+                            style={styles.queueTitle}
+                            themeColor={isCurrent ? 'accent' : 'text'}>
+                            {item.title}
+                          </ThemedText>
+                          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                            {item.artist}
+                          </ThemedText>
+                        </View>
+                        {isCurrent && (
+                          <SymbolView
+                            name={{
+                              ios: 'speaker.wave.2.fill',
+                              android: 'volume_up',
+                              web: 'volume_up',
+                            }}
+                            size={16}
+                            tintColor={theme.accent}
+                            fallback={
+                              <ThemedText type="small" style={{ color: theme.accent }}>
+                                ▶
+                              </ThemedText>
+                            }
+                          />
+                        )}
+                      </Pressable>
+                    );
+                  })
+                )}
+              </ScrollView>
+            </Animated.View>
           ) : (
-          <Animated.View
-            key="artwork"
-            style={styles.artworkArea}
-            entering={FadeIn.duration(240)}
-            exiting={FadeOut.duration(160)}>
-            {fullArt ? (
-              <Image
-                source={{ uri: fullArt }}
-                // The list/mini-bar rendition is already on disk, so it paints
-                // immediately and the full-size image (~400KB) fades in over
-                // it rather than leaving the screen blank while it downloads.
-                placeholder={{ uri: thumbArt }}
-                placeholderContentFit="cover"
-                contentFit="cover"
-                transition={200}
-                style={[styles.artwork, { width: artSize, height: artSize }]}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.artwork,
-                  { width: artSize, height: artSize, backgroundColor: theme.backgroundElement },
-                ]}
-              />
-            )}
-          </Animated.View>
-          )}
-
-          {!(showLyrics && lyrics) && (
-          <View style={styles.meta}>
-            <ThemedText style={styles.trackTitle} numberOfLines={1}>
-              {track?.title ?? 'Nothing playing'}
-            </ThemedText>
-            <ThemedText style={styles.trackArtist} themeColor="accent" numberOfLines={1}>
-              {track?.artist ?? ''}
-            </ThemedText>
-          </View>
+            <Animated.View
+              key="artwork"
+              style={styles.panel}
+              entering={FadeIn.duration(240)}
+              exiting={FadeOut.duration(160)}>
+              <View style={styles.artworkArea}>
+                {fullArt ? (
+                  <Image
+                    source={{ uri: fullArt }}
+                    // The list/mini-bar rendition is already on disk, so it
+                    // paints immediately and the full-size image (~400KB) fades
+                    // in over it rather than leaving the screen blank.
+                    placeholder={{ uri: thumbArt }}
+                    placeholderContentFit="cover"
+                    contentFit="cover"
+                    transition={200}
+                    style={[styles.artwork, { width: artSize, height: artSize }]}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.artwork,
+                      { width: artSize, height: artSize, backgroundColor: theme.backgroundElement },
+                    ]}
+                  />
+                )}
+              </View>
+              <View style={styles.meta}>
+                <ThemedText style={styles.trackTitle} numberOfLines={1}>
+                  {title ?? 'Nothing playing'}
+                </ThemedText>
+                <ThemedText style={styles.trackArtist} themeColor="accent" numberOfLines={1}>
+                  {artist ?? ''}
+                </ThemedText>
+              </View>
+            </Animated.View>
           )}
 
           <View style={styles.progressBlock}>
@@ -311,7 +374,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               hitSlop={16}
               accessibilityLabel="Previous"
               style={({ pressed }) => [
-                !hasPrevious && styles.controlDisabled,
+                !queue.hasPrevious && styles.controlDisabled,
                 pressed && styles.pressed,
               ]}>
               <SymbolView
@@ -349,7 +412,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               onPress={() => skipToNextTrack().catch(() => {})}
               hitSlop={16}
               accessibilityLabel="Next"
-              style={({ pressed }) => [!hasNext && styles.controlDisabled, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                !queue.hasNext && styles.controlDisabled,
+                pressed && styles.pressed,
+              ]}>
               <SymbolView
                 name={{ ios: 'forward.fill', android: 'fast_forward', web: 'fast_forward' }}
                 size={34}
@@ -380,35 +446,48 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             />
           </View>
 
-          {/* Only offered when there are lyrics to show: YouTube Music has
-              none for plenty of tracks, and a dead button is worse than none.
-              They arrive as plain text with no timestamps, so they can be read
-              but not highlighted line-by-line against playback. */}
+          {/* Plain glyphs rather than buttons: these switch what the panel above
+              shows, they don't perform an action. Lyrics only appears when the
+              track has some - neither source has them for plenty of tracks, and
+              a dead toggle is worse than no toggle. */}
           <View style={styles.footerRow}>
             {lyricsPending ? (
               <ActivityIndicator size="small" color={theme.textSecondary} />
             ) : lyrics ? (
               <Pressable
-                onPress={() => setShowLyrics((shown) => !shown)}
-                hitSlop={12}
+                onPress={() => togglePanel('lyrics')}
+                hitSlop={16}
                 accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
-                style={({ pressed }) => [
-                  styles.footerButton,
-                  { backgroundColor: showLyrics ? theme.accent : theme.backgroundElement },
-                  pressed && styles.pressed,
-                ]}>
+                style={({ pressed }) => pressed && styles.pressed}>
                 <SymbolView
                   name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
-                  size={18}
-                  tintColor={showLyrics ? theme.accentText : theme.text}
+                  size={20}
+                  tintColor={showLyrics ? theme.accent : theme.textSecondary}
                   fallback={
-                    <ThemedText type="small" style={{ color: showLyrics ? theme.accentText : theme.text }}>
+                    <ThemedText style={{ color: showLyrics ? theme.accent : theme.textSecondary }}>
                       ❝
                     </ThemedText>
                   }
                 />
               </Pressable>
             ) : null}
+
+            <Pressable
+              onPress={() => togglePanel('queue')}
+              hitSlop={16}
+              accessibilityLabel={showQueue ? 'Hide queue' : 'Show queue'}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <SymbolView
+                name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
+                size={20}
+                tintColor={showQueue ? theme.accent : theme.textSecondary}
+                fallback={
+                  <ThemedText style={{ color: showQueue ? theme.accent : theme.textSecondary }}>
+                    ☰
+                  </ThemedText>
+                }
+              />
+            </Pressable>
           </View>
 
           {errorMessage && (
@@ -435,6 +514,20 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  backdropLower: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '45%',
+  },
+  backdropLowest: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '22%',
+  },
   grabber: {
     alignSelf: 'center',
     width: 36,
@@ -442,6 +535,32 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
     opacity: 0.5,
     marginTop: Spacing.two,
+  },
+  compactHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingTop: Spacing.three,
+  },
+  compactArt: {
+    width: 56,
+    height: 56,
+    borderRadius: Spacing.one + 2,
+  },
+  compactTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+  },
+  flexText: {
+    flex: 1,
+    gap: 1,
+  },
+  panel: {
+    flex: 1,
+  },
+  panelContent: {
+    paddingVertical: Spacing.three,
   },
   artworkArea: {
     flex: 1,
@@ -470,6 +589,42 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     fontWeight: '500',
   },
+  lyricsLine: {
+    fontSize: 24,
+    lineHeight: 34,
+    fontWeight: '700',
+    paddingVertical: Spacing.one,
+  },
+  lyricsLineActive: {
+    opacity: 1,
+  },
+  lyricsLineIdle: {
+    opacity: 0.32,
+  },
+  lyricsPlain: {
+    fontSize: 22,
+    lineHeight: 32,
+    fontWeight: '700',
+  },
+  lyricsSource: {
+    paddingTop: Spacing.four,
+  },
+  queueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  queueArt: {
+    width: 44,
+    height: 44,
+    borderRadius: Spacing.one + 2,
+  },
+  queueTitle: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '500',
+  },
   progressBlock: {
     paddingTop: Spacing.two,
   },
@@ -482,7 +637,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-evenly',
-    paddingVertical: Spacing.four,
+    paddingVertical: Spacing.three,
   },
   playButton: {
     width: 60,
@@ -504,73 +659,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
-    paddingBottom: Spacing.four,
   },
   volumeSlider: {
     flex: 1,
   },
-  rowText: {
-    flex: 1,
-    gap: 1,
-  },
-  lyricsArea: {
-    flex: 1,
-    paddingTop: Spacing.three,
-  },
-  lyricsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: Spacing.three,
-  },
-  lyricsArt: {
-    width: 56,
-    height: 56,
-    borderRadius: Spacing.one + 2,
-  },
-  lyricsHeaderTitle: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '700',
-  },
-  lyricsScroll: {
-    flex: 1,
-  },
-  lyricsContent: {
-    paddingBottom: Spacing.four,
-  },
-  lyricsText: {
-    fontSize: 22,
-    lineHeight: 32,
-    fontWeight: '700',
-  },
-  lyricsLine: {
-    fontSize: 24,
-    lineHeight: 34,
-    fontWeight: '700',
-    paddingVertical: Spacing.one,
-  },
-  lyricsLineActive: {
-    opacity: 1,
-  },
-  lyricsLineIdle: {
-    opacity: 0.32,
-  },
-  lyricsSource: {
-    paddingTop: Spacing.four,
-  },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Spacing.five,
     minHeight: 36,
-    paddingBottom: Spacing.two,
-  },
-  footerButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
   },
   errorBanner: {
     borderRadius: Spacing.two,

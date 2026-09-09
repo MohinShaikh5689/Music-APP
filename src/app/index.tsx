@@ -12,6 +12,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
+import { GlassSurface } from '@/components/glass-surface';
 import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -101,7 +102,7 @@ export default function HomeScreen() {
   // its *content* is padded so the last row can still be scrolled into view.
   const tabClearance = safeAreaInsets.bottom + BottomTabInset;
   const listBottomPadding =
-    tabClearance + (activeTrack ? MINI_PLAYER_HEIGHT + Spacing.four : Spacing.three);
+    tabClearance + (activeTrack ? MINI_PLAYER_HEIGHT + Spacing.three : Spacing.three);
 
   return (
     <ThemedView style={styles.container}>
@@ -212,15 +213,12 @@ export default function HomeScreen() {
       </SafeAreaView>
 
       {activeTrack && (
-        <View style={[styles.miniPlayerWrap, { bottom: tabClearance + Spacing.two }]}>
+        <View style={[styles.miniPlayerWrap, { bottom: tabClearance - Spacing.one }]}>
+          <GlassSurface style={styles.miniPlayer}>
           <Pressable
             onPress={() => setPlayerVisible(true)}
             accessibilityLabel="Open now playing"
-            style={({ pressed }) => [
-              styles.miniPlayer,
-              { backgroundColor: theme.backgroundElement },
-              pressed && styles.pressed,
-            ]}>
+            style={({ pressed }) => [styles.miniPlayerInner, pressed && styles.pressed]}>
             {activeTrack.thumbnailUrl ? (
               <Image
                 source={{ uri: artworkUrl(activeTrack.thumbnailUrl, THUMB_ART_PX) }}
@@ -259,6 +257,7 @@ export default function HomeScreen() {
               )}
             </Pressable>
           </Pressable>
+          </GlassSurface>
         </View>
       )}
 
@@ -348,16 +347,19 @@ const styles = StyleSheet.create({
   miniPlayer: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
     borderRadius: Spacing.three,
-    padding: Spacing.two,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
+  },
+  miniPlayerInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    padding: Spacing.two,
   },
   miniArt: {
     width: MINI_ART_SIZE,

@@ -51,14 +51,24 @@ let currentTrack: TrackSummary | null = null;
 let queue: TrackSummary[] = [];
 let queueIndex = -1;
 const queueListeners = new Set<() => void>();
-let queueSnapshot = { hasPrevious: false, hasNext: false };
+export interface QueueSnapshot {
+  tracks: TrackSummary[];
+  index: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+}
+
+let queueSnapshot: QueueSnapshot = { tracks: [], index: -1, hasPrevious: false, hasNext: false };
 
 function publishQueue(): void {
-  const hasPrevious = queueIndex > 0;
-  const hasNext = queueIndex >= 0 && queueIndex < queue.length - 1;
-  if (hasPrevious === queueSnapshot.hasPrevious && hasNext === queueSnapshot.hasNext) return;
-  // Identity only changes when the values do, so useSyncExternalStore is stable.
-  queueSnapshot = { hasPrevious, hasNext };
+  if (queue === queueSnapshot.tracks && queueIndex === queueSnapshot.index) return;
+  // Identity only changes when the contents do, so useSyncExternalStore is stable.
+  queueSnapshot = {
+    tracks: queue,
+    index: queueIndex,
+    hasPrevious: queueIndex > 0,
+    hasNext: queueIndex >= 0 && queueIndex < queue.length - 1,
+  };
   queueListeners.forEach((listener) => listener());
 }
 
@@ -69,7 +79,7 @@ export function subscribeToQueue(listener: () => void): () => void {
   };
 }
 
-export function getQueueSnapshot(): { hasPrevious: boolean; hasNext: boolean } {
+export function getQueueSnapshot(): QueueSnapshot {
   return queueSnapshot;
 }
 let lastKnownPosition = 0;
@@ -275,4 +285,10 @@ export async function skipToPreviousTrack(): Promise<void> {
   }
   const previous = queueIndex - 1;
   await playTrack(queue[previous], { queue, index: previous });
+}
+
+/** Plays a specific entry of the current queue, for tapping a row in it. */
+export async function playQueueIndex(index: number): Promise<void> {
+  if (index < 0 || index >= queue.length || index === queueIndex) return;
+  await playTrack(queue[index], { queue, index });
 }
