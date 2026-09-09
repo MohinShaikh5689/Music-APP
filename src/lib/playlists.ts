@@ -178,6 +178,32 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
   if (error) throw error;
 }
 
+/**
+ * Adds many at once, for an import. One row at a time would be one round trip
+ * per song, which for a few hundred is most of the wait.
+ */
+export async function addTracksToPlaylist(
+  playlistId: string,
+  tracks: TrackSummary[],
+  startPosition: number
+): Promise<void> {
+  if (!tracks.length) return;
+  const { error } = await supabase.from(PLAYLIST_TRACKS_TABLE).upsert(
+    tracks.map((track, index) => ({
+      playlist_id: playlistId,
+      video_id: track.videoId,
+      title: track.title,
+      artist: track.artist,
+      album: track.album ?? null,
+      duration_seconds: track.durationSeconds ?? null,
+      thumbnail_url: track.thumbnailUrl ?? null,
+      position: startPosition + (index + 1) * 1000,
+    })),
+    { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
+  );
+  if (error) throw error;
+}
+
 export async function removeTrackFromPlaylist(playlistId: string, videoId: string): Promise<void> {
   const { error } = await supabase
     .from(PLAYLIST_TRACKS_TABLE)
