@@ -25,6 +25,7 @@ import type { TrackSummary } from '@/lib/music';
 import { playTrack } from '@/lib/player';
 import {
   deletePlaylist,
+  describeImageUrl,
   getPlaylist,
   getPlaylistTracks,
   removeTrackFromPlaylist,
@@ -45,6 +46,7 @@ export default function PlaylistPage() {
   const [editingImage, setEditingImage] = useState(false);
   const [draftUrl, setDraftUrl] = useState('');
   const [savingImage, setSavingImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -111,12 +113,21 @@ export default function PlaylistPage() {
 
   const onSaveImage = useCallback(async () => {
     setSavingImage(true);
+    setImageError(null);
     try {
-      setImageUrl(await setPlaylistImage(playlistId, draftUrl));
+      const trimmed = draftUrl.trim();
+      if (trimmed) {
+        const complaint = await describeImageUrl(trimmed);
+        if (complaint) {
+          setImageError(complaint);
+          return;
+        }
+      }
+      setImageUrl(await setPlaylistImage(playlistId, trimmed));
       setEditingImage(false);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the cover');
+      setImageError(err instanceof Error ? err.message : 'Could not save the cover');
     } finally {
       setSavingImage(false);
     }
@@ -173,12 +184,20 @@ export default function PlaylistPage() {
         <Pressable
           onPress={() => {
             setDraftUrl(imageUrl ?? '');
+            setImageError(null);
             setEditingImage(true);
           }}
           accessibilityLabel="Change cover"
           style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
           {imageUrl ? (
-            <Image source={{ uri: imageUrl }} contentFit="cover" style={styles.coverArt} />
+            <Image
+              source={{ uri: imageUrl }}
+              contentFit="cover"
+              style={styles.coverArt}
+              // A link that passed the check can still fail later - moved,
+              // expired, or a host that refuses to serve it to an app.
+              onError={() => setImageError('That cover would not load.')}
+            />
           ) : (
             <View
               style={[
@@ -304,8 +323,13 @@ export default function PlaylistPage() {
             <ThemedText style={styles.dialogTitle}>Cover image</ThemedText>
             {/* A link, not an upload: there is no storage bucket behind this. */}
             <ThemedText type="small" themeColor="textSecondary">
-              Paste a link to an image. Leave it empty to remove the cover.
+              Paste a link to an image file. Leave it empty to remove the cover.
             </ThemedText>
+            {imageError ? (
+              <ThemedText type="small" style={{ color: theme.danger }}>
+                {imageError}
+              </ThemedText>
+            ) : null}
             <TextInput
               value={draftUrl}
               onChangeText={setDraftUrl}

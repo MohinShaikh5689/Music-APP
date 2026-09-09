@@ -70,6 +70,35 @@ export function isUsableImageUrl(url: string): boolean {
   return /^https?:\/\/\S+$/i.test(url.trim());
 }
 
+/**
+ * Asks the server what is actually at the URL, because the common mistake is
+ * pasting the address of a page that shows an image rather than the image
+ * itself - a Pinterest pin, for instance, is HTML, and an image view given
+ * HTML just draws nothing with no explanation.
+ *
+ * A request for one byte rather than HEAD, which plenty of image hosts refuse.
+ * If the check cannot be made at all - offline, or a host that blocks this -
+ * the link is allowed through rather than blocked on a guess.
+ */
+export async function describeImageUrl(url: string): Promise<string | null> {
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { Range: 'bytes=0-0' } });
+  } catch {
+    return null;
+  }
+  if (!response.ok && response.status !== 206) {
+    return `That link answered ${response.status}. Check it opens in a browser.`;
+  }
+
+  const type = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (type.startsWith('image/')) return null;
+  if (type.startsWith('text/html')) {
+    return 'That is a web page, not an image. Open the image itself, then copy its address.';
+  }
+  return type ? `That link is ${type.split(';')[0]}, not an image.` : null;
+}
+
 /** Passing an empty string clears the cover. */
 export async function setPlaylistImage(
   playlistId: string,
