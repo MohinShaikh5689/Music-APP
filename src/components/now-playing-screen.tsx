@@ -441,7 +441,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                 style={({ pressed }) => pressed && styles.pressed}>
                 <SymbolView
                   name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
-                  size={20}
+                  size={28}
                   tintColor={showLyrics ? theme.accent : theme.textSecondary}
                   fallback={
                     <ThemedText style={{ color: showLyrics ? theme.accent : theme.textSecondary }}>
@@ -459,7 +459,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               style={({ pressed }) => pressed && styles.pressed}>
               <SymbolView
                 name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
-                size={20}
+                size={28}
                 tintColor={showQueue ? theme.accent : theme.textSecondary}
                 fallback={
                   <ThemedText style={{ color: showQueue ? theme.accent : theme.textSecondary }}>
@@ -632,8 +632,10 @@ const styles = StyleSheet.create({
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.five,
-    minHeight: 36,
+    // Centred so the pair stays balanced whether or not the track has lyrics.
+    justifyContent: 'center',
+    gap: Spacing.six,
+    minHeight: 44,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
   },
