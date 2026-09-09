@@ -121,11 +121,17 @@ export function buildHlsPlaylist(mediaUrl: string, layout: FragmentedMp4Layout):
     '#EXT-X-INDEPENDENT-SEGMENTS',
     `#EXT-X-MAP:URI="${mediaUrl}",BYTERANGE="${layout.initEnd}@0"`,
   ];
-  for (const seg of layout.segments) {
+  // Give every segment a unique URI (googlevideo ignores unknown query
+  // params). With the identical URL repeated for contiguous byte ranges,
+  // ffmpeg's HLS demuxer merged them into one connection and stopped after
+  // the first segment; unique URIs decoded the full stream. Cheap insurance
+  // against any player treating repeated URIs as one resource.
+  const sep = mediaUrl.includes('?') ? '&' : '?';
+  layout.segments.forEach((seg, i) => {
     lines.push(`#EXTINF:${seg.durationSec.toFixed(3)},`);
     lines.push(`#EXT-X-BYTERANGE:${seg.size}@${seg.offset}`);
-    lines.push(mediaUrl);
-  }
+    lines.push(`${mediaUrl}${sep}hlsseg=${i}`);
+  });
   lines.push('#EXT-X-ENDLIST');
   return lines.join('\n') + '\n';
 }
