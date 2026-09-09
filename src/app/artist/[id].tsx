@@ -28,8 +28,8 @@ import { playTrack } from '@/lib/player';
 const WIDE_HERO_ASPECT = 16 / 9;
 /** The share of the picture that dissolves into the page's colour. */
 const DISSOLVE = 0.45;
-/** How far the colour carries down the page before it reaches the background. */
-const TINT_HEIGHT = 560;
+/** Until the page has been measured. */
+const MIN_TINT_HEIGHT = 560;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -61,6 +61,9 @@ export default function ArtistPage() {
   const [heroAspect, setHeroAspect] = useState(WIDE_HERO_ASPECT);
   const [tint, setTint] = useState<string | null>(null);
   const [heroHeight, setHeroHeight] = useState(0);
+  // The colour runs from the picture to the end of the page, so it needs the
+  // height of the whole scrollable content rather than a fixed distance.
+  const [contentHeight, setContentHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -142,6 +145,7 @@ export default function ArtistPage() {
     <ThemedView style={styles.container}>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
         {heroUri ? (
           <Image
@@ -175,7 +179,13 @@ export default function ArtistPage() {
               source={{ uri: FULL_FADE_GRADIENT_URI }}
               contentFit="fill"
               tintColor={tint}
-              style={[styles.pageTint, { top: heroHeight }]}
+              style={[
+                styles.pageTint,
+                {
+                  top: heroHeight,
+                  height: Math.max(MIN_TINT_HEIGHT, contentHeight - heroHeight),
+                },
+              ]}
             />
           </>
         ) : null}
@@ -443,7 +453,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    height: TINT_HEIGHT,
     // Full colour where the picture left off, thinning out down the page.
     transform: [{ scaleY: -1 }],
   },
