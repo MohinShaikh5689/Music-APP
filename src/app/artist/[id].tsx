@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FULL_FADE_GRADIENT_URI } from '@/components/backdrop-gradient';
+import { ArtistInfoSheet } from '@/components/artist-info-sheet';
+import { ArtworkHeader } from '@/components/artwork-header';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -24,12 +25,6 @@ import {
 } from '@/lib/music';
 import { playTrack } from '@/lib/player';
 
-/** Until the file loads and reports its own shape. */
-const WIDE_HERO_ASPECT = 16 / 9;
-/** The share of the picture that dissolves into the page's colour. */
-const DISSOLVE = 0.45;
-/** Until the page has been measured. */
-const MIN_TINT_HEIGHT = 560;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -55,12 +50,7 @@ export default function ArtistPage() {
     tracks: TrackSummary[];
   } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
-  // The picture is shown at its own proportions, which are not known until it
-  // loads. `cover` would crop it; the header art is 1557x648 and covers are
-  // square, so the placeholder ratio depends on which one is in hand.
-  const [heroAspect, setHeroAspect] = useState(WIDE_HERO_ASPECT);
   const [tint, setTint] = useState<string | null>(null);
-  const [heroHeight, setHeroHeight] = useState(0);
   // The colour runs from the picture to the end of the page, so it needs the
   // height of the whole scrollable content rather than a fixed distance.
   const [contentHeight, setContentHeight] = useState(0);
@@ -147,48 +137,7 @@ export default function ArtistPage() {
         showsVerticalScrollIndicator={false}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-        {heroUri ? (
-          <Image
-            source={{ uri: heroUri }}
-            contentFit="contain"
-            style={[styles.hero, { aspectRatio: heroAspect }]}
-            onLayout={({ nativeEvent }) => setHeroHeight(nativeEvent.layout.height)}
-            onLoad={({ source }) => {
-              if (source?.width && source?.height) setHeroAspect(source.width / source.height);
-            }}
-          />
-        ) : null}
-
-        {/* The picture dissolves into the artwork's own colour, and that
-            colour is what the page carries on with - so there is no edge
-            between the two, and no second panel. Drawn after the picture so
-            it lands on top of it, and before the content so the content
-            lands on top of both. */}
-        {tint && heroHeight ? (
-          <>
-            <Image
-              source={{ uri: FULL_FADE_GRADIENT_URI }}
-              contentFit="fill"
-              tintColor={tint}
-              style={[
-                styles.dissolve,
-                { top: heroHeight * (1 - DISSOLVE), height: heroHeight * DISSOLVE },
-              ]}
-            />
-            <Image
-              source={{ uri: FULL_FADE_GRADIENT_URI }}
-              contentFit="fill"
-              tintColor={tint}
-              style={[
-                styles.pageTint,
-                {
-                  top: heroHeight,
-                  height: Math.max(MIN_TINT_HEIGHT, contentHeight - heroHeight),
-                },
-              ]}
-            />
-          </>
-        ) : null}
+        <ArtworkHeader uri={heroUri} tint={tint} pageHeight={contentHeight} />
 
         <View style={styles.body}>
           <ThemedText style={styles.name} numberOfLines={2}>
@@ -197,15 +146,12 @@ export default function ArtistPage() {
 
           <View style={styles.actions}>
             <Pressable
-              onPress={() => setShowInfo((value) => !value)}
-              disabled={!detail?.description}
+              onPress={() => setShowInfo(true)}
+              disabled={!detail}
               accessibilityLabel="About this artist"
               style={({ pressed }) => [
                 styles.sideButton,
-                {
-                  backgroundColor: theme.text + '26',
-                  opacity: detail?.description ? 1 : 0.4,
-                },
+                { backgroundColor: theme.text + '26', opacity: detail ? 1 : 0.4 },
                 pressed && styles.pressed,
               ]}>
               <SymbolView
@@ -262,12 +208,6 @@ export default function ArtistPage() {
               />
             </Pressable>
           </View>
-
-          {showInfo && detail?.description ? (
-            <ThemedText type="small" style={styles.description}>
-              {detail.description}
-            </ThemedText>
-          ) : null}
 
           {error ? (
             <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
@@ -432,6 +372,15 @@ export default function ArtistPage() {
         />
       </Pressable>
 
+      <ArtistInfoSheet
+        visible={showInfo}
+        onClose={() => setShowInfo(false)}
+        name={artistName}
+        heroUri={heroUri}
+        tint={tint}
+        description={detail?.description}
+      />
+
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
   );
@@ -440,21 +389,6 @@ export default function ArtistPage() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  hero: {
-    width: '100%',
-  },
-  dissolve: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-  },
-  pageTint: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    // Full colour where the picture left off, thinning out down the page.
-    transform: [{ scaleY: -1 }],
   },
   content: {
     alignSelf: 'center',
@@ -493,9 +427,6 @@ const styles = StyleSheet.create({
     borderRadius: SIDE_BUTTON / 2,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  description: {
-    paddingBottom: Spacing.three,
   },
   latestCard: {
     borderRadius: Spacing.three,
