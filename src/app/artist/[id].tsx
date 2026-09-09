@@ -11,7 +11,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import { artworkUrl, uncroppedArtworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import {
   getAlbumTracks,
@@ -22,8 +22,8 @@ import {
 } from '@/lib/music';
 import { playTrack } from '@/lib/player';
 
-/** Until the file loads: the header image is 1557x648, covers are square. */
-const WIDE_HERO_ASPECT = 1557 / 648;
+/** Until the file loads and reports its own shape. */
+const WIDE_HERO_ASPECT = 16 / 9;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -109,9 +109,12 @@ export default function ArtistPage() {
     );
   }, []);
 
-  // The hero keeps its own wide URL: artworkUrl() rewrites the size suffix to
-  // a square, which would crop the header image to a fraction of itself.
-  const heroUri = detail?.heroUrl ?? artworkUrl(params.thumbnailUrl || undefined, FULL_ART_PX);
+  // Both of these are the same picture on the CDN under different crops, so
+  // either one, asked for uncropped, gives the whole frame.
+  const heroUri = uncroppedArtworkUrl(
+    (detail?.heroUrl ?? params.thumbnailUrl) || undefined,
+    FULL_ART_PX
+  );
   const shownTracks = openAlbum ? albumTracks : (detail?.tracks ?? null);
   const latest = detail?.albums[0];
   const restOfAlbums = detail?.albums.slice(1) ?? [];

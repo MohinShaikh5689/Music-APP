@@ -33,3 +33,24 @@ export function artworkUrl(url: string | undefined, pixelSize: number): string |
   const target = SIZE_BUCKETS.find((bucket) => bucket >= pixelSize) ?? SIZE_BUCKETS.at(-1)!;
   return url.replace(/=w\d+-h\d+/, `=w${target}-h${target}`);
 }
+
+/**
+ * The same artwork with no crop applied.
+ *
+ * An artist's header and their avatar are one image on the CDN, cut to shape
+ * by the suffix: "=w2880-h1200-p-l90-rj" is a 2.4:1 slice of it, and the
+ * square avatar is a centre cut of the same picture. The `-p` flag is what
+ * crops, and the height pins the shape. Asking for a width alone returns the
+ * whole frame at its own proportions - for the header above, 1200x675 rather
+ * than a band cut out of the middle.
+ */
+export function uncroppedArtworkUrl(
+  url: string | undefined,
+  pixelWidth: number
+): string | undefined {
+  if (!url) return url;
+  const suffix = url.lastIndexOf('=');
+  if (suffix === -1) return url;
+  const target = SIZE_BUCKETS.find((bucket) => bucket >= pixelWidth) ?? SIZE_BUCKETS.at(-1)!;
+  return `${url.slice(0, suffix)}=w${target}-l90-rj`;
+}
