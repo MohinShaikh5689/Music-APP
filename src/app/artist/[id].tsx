@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GlassSurface } from '@/components/glass-surface';
+import { HeroColorWash } from '@/components/hero-color-wash';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -24,6 +25,8 @@ import { playTrack } from '@/lib/player';
 
 /** Until the file loads and reports its own shape. */
 const WIDE_HERO_ASPECT = 16 / 9;
+/** How far the artwork's colour carries down the page before it goes dark. */
+const WASH_HEIGHT = 460;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -53,6 +56,7 @@ export default function ArtistPage() {
   // loads. `cover` would crop it; the header art is 1557x648 and covers are
   // square, so the placeholder ratio depends on which one is in hand.
   const [heroAspect, setHeroAspect] = useState(WIDE_HERO_ASPECT);
+  const [heroHeight, setHeroHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
 
@@ -124,11 +128,16 @@ export default function ArtistPage() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
+        {/* First in the tree, so the header and everything under it paints
+            on top of the colour it lays down. */}
+        <HeroColorWash uri={heroUri} top={heroHeight} height={WASH_HEIGHT} />
+
         {heroUri ? (
           <Image
             source={{ uri: heroUri }}
             contentFit="contain"
             style={[styles.hero, { aspectRatio: heroAspect }]}
+            onLayout={({ nativeEvent }) => setHeroHeight(nativeEvent.layout.height)}
             onLoad={({ source }) => {
               if (source?.width && source?.height) setHeroAspect(source.width / source.height);
             }}
