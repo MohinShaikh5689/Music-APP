@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthPanel } from '@/components/auth-panel';
+import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
 import { ThemedText } from '@/components/themed-text';
@@ -113,44 +114,40 @@ export default function LibraryScreen() {
           <ThemedText style={styles.title}>Library</ThemedText>
 
           <View style={styles.headerButtons}>
-            <Pressable
-              onPress={() => {
-                setName('');
-                setNaming(true);
-              }}
-              hitSlop={10}
-              accessibilityLabel="New playlist"
-              style={({ pressed }) => [
-                styles.circle,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <SymbolView
-                name={{ ios: 'plus', android: 'add', web: 'add' }}
-                size={20}
-                tintColor={theme.text}
-                fallback={<ThemedText>+</ThemedText>}
-              />
-            </Pressable>
+            <GlassSurface style={styles.circle}>
+              <Pressable
+                onPress={() => {
+                  setName('');
+                  setNaming(true);
+                }}
+                hitSlop={10}
+                accessibilityLabel="New playlist"
+                style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'plus', android: 'add', web: 'add' }}
+                  size={20}
+                  tintColor={theme.text}
+                  fallback={<ThemedText>+</ThemedText>}
+                />
+              </Pressable>
+            </GlassSurface>
 
             {/* Everything that is not making a playlist lives behind this:
                 importing one, and signing out. */}
-            <Pressable
-              onPress={() => setMenuOpen(true)}
-              hitSlop={10}
-              accessibilityLabel="More"
-              style={({ pressed }) => [
-                styles.circle,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <SymbolView
-                name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                size={20}
-                tintColor={theme.text}
-                fallback={<ThemedText>···</ThemedText>}
-              />
-            </Pressable>
+            <GlassSurface style={styles.circle}>
+              <Pressable
+                onPress={() => setMenuOpen(true)}
+                hitSlop={10}
+                accessibilityLabel="More"
+                style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                  size={20}
+                  tintColor={theme.text}
+                  fallback={<ThemedText>···</ThemedText>}
+                />
+              </Pressable>
+            </GlassSurface>
           </View>
         </View>
 
@@ -345,6 +342,10 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
+    overflow: 'hidden',
+  },
+  circleFill: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
