@@ -1,6 +1,12 @@
 import { AppState } from 'react-native';
 import TrackPlayer, { Event, State } from 'react-native-track-player';
-import { notePlaybackProgress, playOrRecover, recoverFromPlaybackError } from './src/lib/player';
+import {
+  notePlaybackProgress,
+  playOrRecover,
+  recoverFromPlaybackError,
+  skipToNextTrack,
+  skipToPreviousTrack,
+} from './src/lib/player';
 
 module.exports = async function playbackService() {
   TrackPlayer.addEventListener(Event.RemotePlay, () => {
@@ -35,7 +41,17 @@ module.exports = async function playbackService() {
   TrackPlayer.addEventListener(Event.PlaybackError, (e) => {
     console.error('PlaybackError detail:', JSON.stringify(e));
   });
-  TrackPlayer.addEventListener(Event.RemoteNext, () => TrackPlayer.skipToNext());
-  TrackPlayer.addEventListener(Event.RemotePrevious, () => TrackPlayer.skipToPrevious());
+  // Not TrackPlayer.skipToNext/Previous: the native queue holds one track, so
+  // those did nothing. These resolve the neighbouring track and play it.
+  TrackPlayer.addEventListener(Event.RemoteNext, () => {
+    skipToNextTrack().catch((err) => console.error('RemoteNext failed', err));
+  });
+  TrackPlayer.addEventListener(Event.RemotePrevious, () => {
+    skipToPreviousTrack().catch((err) => console.error('RemotePrevious failed', err));
+  });
+  // Roll on to the next track instead of stopping at the end of each one.
+  TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
+    skipToNextTrack().catch((err) => console.error('Auto-advance failed', err));
+  });
   TrackPlayer.addEventListener(Event.RemoteStop, () => TrackPlayer.stop());
 };

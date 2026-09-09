@@ -74,7 +74,7 @@ export default function HomeScreen() {
     }
   }, [query]);
 
-  const onSelectTrack = useCallback(async (track: TrackSummary) => {
+  const onSelectTrack = useCallback(async (track: TrackSummary, index: number) => {
     setActiveTrack(track);
     setBuffering(true);
     setError(null);
@@ -83,13 +83,17 @@ export default function HomeScreen() {
     const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
     if (fullArt) Image.prefetch(fullArt).catch(() => {});
     try {
-      await playTrack(track, (message) => console.log('Playback diagnostic:', message));
+      await playTrack(track, {
+        queue: results,
+        index,
+        onDiagnostic: (message) => console.log('Playback diagnostic:', message),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Playback failed');
     } finally {
       setBuffering(false);
     }
-  }, []);
+  }, [results]);
 
   // The tab bar sits below the home indicator, so clearing it means clearing
   // both. Nothing reserves this space in the layout: the list is allowed to
@@ -168,12 +172,12 @@ export default function HomeScreen() {
               </View>
             ) : null
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const isActive = activeTrack?.videoId === item.videoId;
             const duration = formatDuration(item.durationSeconds);
             return (
               <Pressable
-                onPress={() => onSelectTrack(item)}
+                onPress={() => onSelectTrack(item, index)}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                 {item.thumbnailUrl ? (
                   <Image

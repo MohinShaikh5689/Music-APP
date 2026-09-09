@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -29,9 +29,13 @@ import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { activeLineIndex } from '@/lib/lyrics';
 import { fetchLyrics, type Lyrics } from '@/lib/music';
-import { togglePlayback } from '@/lib/player';
-
-const SKIP_SECONDS = 10;
+import {
+  getQueueSnapshot,
+  skipToNextTrack,
+  skipToPreviousTrack,
+  subscribeToQueue,
+  togglePlayback,
+} from '@/lib/player';
 
 interface NowPlayingScreenProps {
   visible: boolean;
@@ -57,6 +61,11 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const lineOffsets = useRef<number[]>([]);
   const [volume, setVolume] = useState(1);
   const lastSentVolume = useRef(1);
+  const { hasPrevious, hasNext } = useSyncExternalStore(
+    subscribeToQueue,
+    getQueueSnapshot,
+    getQueueSnapshot
+  );
 
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
@@ -118,24 +127,27 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   // bar moves under your finger with no audible change until you let go, which
   // reads as a broken control. Quantised so a drag doesn't fire a bridge call
   // per pixel.
-  const applyVolume = useCallback((ratio: number) => {
-    setVolume(ratio);
+  // Applied straight to the player while dragging, without touching React
+  // state: the Slider already tracks the finger internally, so re-rendering
+  // this screen on every move only made the drag stutter.
+  const onVolumeDrag = useCallback((ratio: number | null) => {
+    if (ratio == null) return;
     if (Math.abs(ratio - lastSentVolume.current) < 0.01) return;
     lastSentVolume.current = ratio;
     TrackPlayer.setVolume(ratio).catch(() => {});
   }, []);
 
-  // The queue holds a single track, so there is nothing to skip *to*; ±10s is
-  // the honest equivalent of the transport controls this is modelled on.
-  const skipBy = useCallback(
-    (seconds: number) => {
-      const target = Math.min(
-        Math.max(progress.position + seconds, 0),
-        progress.duration || Number.MAX_SAFE_INTEGER
-      );
-      TrackPlayer.seekTo(target).catch(() => {});
+  const onVolumeComplete = useCallback((ratio: number) => {
+    lastSentVolume.current = ratio;
+    setVolume(ratio);
+    TrackPlayer.setVolume(ratio).catch(() => {});
+  }, []);
+
+  const onSeekComplete = useCallback(
+    (ratio: number) => {
+      TrackPlayer.seekTo(ratio * progress.duration).catch(() => {});
     },
-    [progress.position, progress.duration]
+    [progress.duration]
   );
 
   const artSize = Math.min(width - Spacing.four * 2, height * 0.44, 420);
@@ -182,8 +194,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
           {showLyrics && lyrics ? (
             <Animated.View
+              key="lyrics"
               style={styles.lyricsArea}
-              entering={FadeIn.duration(220)}
+              entering={FadeIn.duration(240)}
               exiting={FadeOut.duration(160)}>
               {/* Compact header while the lyrics have the stage. */}
               <View style={styles.lyricsHeader}>
@@ -236,8 +249,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             </Animated.View>
           ) : (
           <Animated.View
+            key="artwork"
             style={styles.artworkArea}
-            entering={FadeIn.duration(220)}
+            entering={FadeIn.duration(240)}
             exiting={FadeOut.duration(160)}>
             {fullArt ? (
               <Image
@@ -279,9 +293,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               buffered={progress.duration > 0 ? progress.buffered / progress.duration : 0}
               disabled={progress.duration <= 0}
               onDrag={setScrubRatio}
-              onComplete={(ratio) =>
-                TrackPlayer.seekTo(ratio * progress.duration).catch(() => {})
-              }
+              onComplete={onSeekComplete}
             />
             <View style={styles.timeRow}>
               <ThemedText type="small" themeColor="textSecondary">
@@ -295,15 +307,18 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
           <View style={styles.controls}>
             <Pressable
-              onPress={() => skipBy(-SKIP_SECONDS)}
+              onPress={() => skipToPreviousTrack().catch(() => {})}
               hitSlop={16}
-              accessibilityLabel={`Back ${SKIP_SECONDS} seconds`}
-              style={({ pressed }) => pressed && styles.pressed}>
+              accessibilityLabel="Previous"
+              style={({ pressed }) => [
+                !hasPrevious && styles.controlDisabled,
+                pressed && styles.pressed,
+              ]}>
               <SymbolView
-                name={{ ios: 'gobackward.10', android: 'replay_10', web: 'replay_10' }}
-                size={36}
+                name={{ ios: 'backward.fill', android: 'fast_rewind', web: 'fast_rewind' }}
+                size={34}
                 tintColor={theme.text}
-                fallback={<ThemedText style={styles.glyphFallback}>↺</ThemedText>}
+                fallback={<ThemedText style={styles.glyphFallback}>⏮</ThemedText>}
               />
             </Pressable>
 
@@ -331,15 +346,15 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             </Pressable>
 
             <Pressable
-              onPress={() => skipBy(SKIP_SECONDS)}
+              onPress={() => skipToNextTrack().catch(() => {})}
               hitSlop={16}
-              accessibilityLabel={`Forward ${SKIP_SECONDS} seconds`}
-              style={({ pressed }) => pressed && styles.pressed}>
+              accessibilityLabel="Next"
+              style={({ pressed }) => [!hasNext && styles.controlDisabled, pressed && styles.pressed]}>
               <SymbolView
-                name={{ ios: 'goforward.10', android: 'forward_10', web: 'forward_10' }}
-                size={36}
+                name={{ ios: 'forward.fill', android: 'fast_forward', web: 'fast_forward' }}
+                size={34}
                 tintColor={theme.text}
-                fallback={<ThemedText style={styles.glyphFallback}>↻</ThemedText>}
+                fallback={<ThemedText style={styles.glyphFallback}>⏭</ThemedText>}
               />
             </Pressable>
           </View>
@@ -355,18 +370,7 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               fallback={<ThemedText type="small" themeColor="textSecondary">🔈</ThemedText>}
             />
             <View style={styles.volumeSlider}>
-              <Slider
-                value={volume}
-                onDrag={(ratio) => {
-                  if (ratio != null) applyVolume(ratio);
-                }}
-                onComplete={(ratio) => {
-                  // Bypasses the quantise guard so the released value is exact.
-                  setVolume(ratio);
-                  lastSentVolume.current = ratio;
-                  TrackPlayer.setVolume(ratio).catch(() => {});
-                }}
-              />
+              <Slider value={volume} onDrag={onVolumeDrag} onComplete={onVolumeComplete} />
             </View>
             <SymbolView
               name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
@@ -492,6 +496,9 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.5,
+  },
+  controlDisabled: {
+    opacity: 0.3,
   },
   volumeRow: {
     flexDirection: 'row',

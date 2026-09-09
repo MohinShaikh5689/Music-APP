@@ -41,6 +41,37 @@ export function setupPlayer(): Promise<void> {
 // resolved URL starts with a fresh budget. So on a playback failure we resolve
 // again, load the new source and seek back to where we were.
 let currentTrack: TrackSummary | null = null;
+
+// An app-level queue. The native queue deliberately holds one track: stream
+// URLs are resolved per track and expire, so they can't all be added upfront.
+// Skipping therefore means resolving the neighbour and playing it through the
+// same proven path, rather than TrackPlayer.skipToNext() - which silently did
+// nothing on a single-track queue, leaving the Dynamic Island's skip buttons
+// dead even though the capabilities were registered.
+let queue: TrackSummary[] = [];
+let queueIndex = -1;
+const queueListeners = new Set<() => void>();
+let queueSnapshot = { hasPrevious: false, hasNext: false };
+
+function publishQueue(): void {
+  const hasPrevious = queueIndex > 0;
+  const hasNext = queueIndex >= 0 && queueIndex < queue.length - 1;
+  if (hasPrevious === queueSnapshot.hasPrevious && hasNext === queueSnapshot.hasNext) return;
+  // Identity only changes when the values do, so useSyncExternalStore is stable.
+  queueSnapshot = { hasPrevious, hasNext };
+  queueListeners.forEach((listener) => listener());
+}
+
+export function subscribeToQueue(listener: () => void): () => void {
+  queueListeners.add(listener);
+  return () => {
+    queueListeners.delete(listener);
+  };
+}
+
+export function getQueueSnapshot(): { hasPrevious: boolean; hasNext: boolean } {
+  return queueSnapshot;
+}
 let lastKnownPosition = 0;
 let recoveryAttempts = 0;
 let lastRecoveryPosition = 0;
@@ -164,10 +195,23 @@ export async function togglePlayback(): Promise<void> {
   }
 }
 
-export async function playTrack(
-  track: TrackSummary,
-  onDiagnostic?: (message: string) => void
-): Promise<void> {
+export interface PlayOptions {
+  /** The list this track came from, so next/previous have somewhere to go. */
+  queue?: TrackSummary[];
+  index?: number;
+  onDiagnostic?: (message: string) => void;
+}
+
+export async function playTrack(track: TrackSummary, options: PlayOptions = {}): Promise<void> {
+  const { onDiagnostic } = options;
+  if (options.queue) {
+    queue = options.queue;
+    queueIndex = options.index ?? options.queue.indexOf(track);
+  } else if (queue[queueIndex]?.videoId !== track.videoId) {
+    queue = [track];
+    queueIndex = 0;
+  }
+  publishQueue();
   currentTrack = track;
   lastKnownPosition = 0;
   lastRecoveryPosition = 0;
@@ -212,3 +256,23 @@ export async function playTrack(
 }
 
 export { Event };
+
+// First press restarts the track and only a second one steps back, which is
+// what every music player does and what a remote double-press expects.
+const RESTART_THRESHOLD_SECONDS = 3;
+
+export async function skipToNextTrack(): Promise<void> {
+  if (queueIndex < 0 || queueIndex >= queue.length - 1) return;
+  const next = queueIndex + 1;
+  await playTrack(queue[next], { queue, index: next });
+}
+
+export async function skipToPreviousTrack(): Promise<void> {
+  const { position } = await TrackPlayer.getProgress().catch(() => ({ position: 0 }) as any);
+  if (position > RESTART_THRESHOLD_SECONDS || queueIndex <= 0) {
+    await TrackPlayer.seekTo(0);
+    return;
+  }
+  const previous = queueIndex - 1;
+  await playTrack(queue[previous], { queue, index: previous });
+}

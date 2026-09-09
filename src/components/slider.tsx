@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -25,7 +25,7 @@ const BAR_HEIGHT_ACTIVE = 10;
  * responder system rather than a slider dependency - it's one axis, and this
  * keeps the touch target at 44pt while the bar renders at 6pt.
  */
-export function Slider({ value, buffered = 0, onDrag, onComplete, disabled }: SliderProps) {
+function SliderComponent({ value, buffered = 0, onDrag, onComplete, disabled }: SliderProps) {
   const theme = useTheme();
   const [width, setWidth] = useState(0);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
@@ -101,3 +101,9 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
 });
+
+// Memoised because the player screen re-renders on every progress tick; without
+// this the volume bar was being re-rendered four times a second underneath the
+// finger, which is what made dragging it feel rough. Callers must pass stable
+// callbacks (useCallback) for this to bite.
+export const Slider = memo(SliderComponent);
