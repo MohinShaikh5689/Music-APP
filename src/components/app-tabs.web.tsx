@@ -42,7 +42,7 @@ export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
-        <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
+        <ThemedText type="small" themeColor={isFocused ? 'accent' : 'textSecondary'}>
           {children}
         </ThemedText>
       </ThemedView>
@@ -58,7 +58,7 @@ export function CustomTabList(props: TabListProps) {
     <ThemedView style={styles.tabListContainer}>
       <View {...props} style={styles.innerContainer}>
         <ThemedText type="smallBold" style={styles.brandText}>
-          Music-app
+          Tactus
         </ThemedText>
 
         {props.children}
