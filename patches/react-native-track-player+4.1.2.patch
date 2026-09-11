@@ -1,0 +1,59 @@
+diff --git a/node_modules/react-native-track-player/ios/RNTrackPlayer/Utils/Metadata.swift b/node_modules/react-native-track-player/ios/RNTrackPlayer/Utils/Metadata.swift
+index 70c094d..04f7fd0 100644
+--- a/node_modules/react-native-track-player/ios/RNTrackPlayer/Utils/Metadata.swift
++++ b/node_modules/react-native-track-player/ios/RNTrackPlayer/Utils/Metadata.swift
+@@ -10,6 +10,21 @@ import Foundation
+ import MediaPlayer
+ import SwiftAudioEx
+ 
++@available(iOS 18.0, *)
++private struct ISRCProperty: NowPlayingInfoKeyValue {
++    /// Nil removes the key, which is how a song with no code clears the one
++    /// left behind by the song before it.
++    let isrc: String?
++
++    func getKey() -> String {
++        return MPNowPlayingInfoPropertyInternationalStandardRecordingCode
++    }
++
++    func getValue() -> Any? {
++        return isrc
++    }
++}
++
+ struct Metadata {
+     private static var currentImageTask: URLSessionDataTask?
+ 
+@@ -40,7 +55,19 @@ struct Metadata {
+         if let isLiveStream = metadata["isLiveStream"] as? Bool {
+             ret.append(NowPlayingInfoProperty.isLiveStream(isLiveStream))
+         }
+-        
++
++        // The recording's ISRC. iOS 18's Music Haptics reads this off the Now
++        // Playing item to find the haptic track for what is playing; without
++        // it the feature has nothing to match on and stays silent.
++        //
++        // Acted on whenever the key is present, empty included: the info the
++        // system holds is merged rather than replaced, so a song with no code
++        // would otherwise keep the last song's and be felt as the wrong music.
++        if #available(iOS 18.0, *), metadata.keys.contains("isrc") {
++            let isrc = metadata["isrc"] as? String
++            ret.append(ISRCProperty(isrc: (isrc?.isEmpty ?? true) ? nil : isrc))
++        }
++
+         player.nowPlayingInfoController.set(keyValues: ret)
+         
+         if let artworkURL = MediaURL(object: metadata["artwork"]) {
+@@ -54,7 +81,10 @@ struct Metadata {
+             })
+             
+             currentImageTask?.resume()
+-        } else {
++        } else if metadata.keys.contains("artwork") {
++            // Only when the caller actually said "no artwork". Clearing it for
++            // any update that simply did not mention artwork wiped the lock
++            // screen image whenever one field was updated on its own.
+             player.nowPlayingInfoController.set(keyValue: MediaItemProperty.artwork(nil))
+         }
+     }
