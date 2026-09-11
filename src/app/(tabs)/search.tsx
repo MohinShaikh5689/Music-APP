@@ -404,9 +404,6 @@ const styles = StyleSheet.create({
   scopePill: {
     borderRadius: 999,
     overflow: 'hidden',
-    // Hugs its two words rather than stretching the width of the page, which
-    // would read as a pair of tabs instead of one control.
-    alignSelf: 'flex-start',
   },
   scopeTrack: {
     flexDirection: 'row',
@@ -415,10 +412,10 @@ const styles = StyleSheet.create({
     padding: 3,
   },
   // The padding lives on the pressable, so the whole segment is the tap target
-  // rather than just the label. Equal widths so the control does not resize as
-  // the longer word is selected.
+  // rather than just the label, and each takes half the pill so the two are
+  // the same size whichever word is longer.
   scopeSegment: {
-    minWidth: 96,
+    flex: 1,
     alignItems: 'center',
     borderRadius: 999,
     paddingHorizontal: Spacing.three,
