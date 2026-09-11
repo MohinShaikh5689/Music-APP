@@ -138,11 +138,14 @@ export function setSpotifyCredentials(credentials: SpotifyCredentials | null): v
     localStore.remove(CLIENT_ID_KEY);
     localStore.remove(CLIENT_SECRET_KEY);
     accessToken = null;
+    searchRefused = false;
     return;
   }
   localStore.set(CLIENT_ID_KEY, credentials.clientId.trim());
   localStore.set(CLIENT_SECRET_KEY, credentials.clientSecret.trim());
   accessToken = null;
+  // New keys could belong to an account that is allowed where the last was not.
+  searchRefused = false;
 }
 
 // Tokens last an hour; kept in memory only, with a minute of slack so one
@@ -234,4 +237,121 @@ async function fetchViaApi(
     imageUrl: meta.images?.[0]?.url,
     tracks,
   };
+}
+
+/**
+ * One recording as Spotify knows it, for identifying a song by its code.
+ *
+ * Spotify publishes the ISRC on every track it has, which is the reason this
+ * is worth a request at all: it is one round trip, against a service with no
+ * per-second limit to queue behind, where the alternative is a register that
+ * asks to be called once a second and sheds load when it is busy.
+ */
+export interface SpotifyRecording {
+  isrc: string;
+  durationMs?: number;
+  /** 0-100, used only to break a tie between pressings of the same length. */
+  popularity?: number;
+}
+
+/** Enough pressings to cover the album cut, the single, and the remasters. */
+const SEARCH_LIMIT = 20;
+/** Spotify answers in a few hundred milliseconds or it is not going to. */
+const SEARCH_TIMEOUT_MS = 5000;
+
+/**
+ * Set once Spotify has refused this app, so every later song does not pay a
+ * failed round trip to learn the same thing.
+ *
+ * Spotify restricts the Web API to apps owned by a Premium account, and an app
+ * that is not allowed says so with the same 403 every time. Cleared when the
+ * credentials change, since that is the one thing that could alter the answer.
+ */
+let searchRefused = false;
+
+/** Why Spotify is or is not going to answer, so a caller can say which. */
+export type SpotifySearchStatus = 'ready' | 'no-keys' | 'refused';
+
+export function spotifySearchStatus(): SpotifySearchStatus {
+  if (!getSpotifyCredentials()) return 'no-keys';
+  return searchRefused ? 'refused' : 'ready';
+}
+
+/**
+ * Every ISRC Spotify holds for a title and artist, unfiltered.
+ *
+ * Nothing is chosen here. Which pressing a song actually is depends on its
+ * length, and that judgement belongs with the code that already makes it for
+ * the other source rather than being made twice, differently.
+ *
+ * An empty array means no credentials, no permission, or nothing found - all
+ * of which are simply "ask the other source instead". Only a genuine failure
+ * throws.
+ */
+export async function searchRecordings(
+  title: string,
+  artist: string
+): Promise<SpotifyRecording[]> {
+  const credentials = getSpotifyCredentials();
+  if (!credentials || searchRefused || !title.trim()) return [];
+
+  const query = artist.trim() ? `${title} ${artist}` : title;
+  const url =
+    `https://api.spotify.com/v1/search?type=track&limit=${SEARCH_LIMIT}` +
+    `&q=${encodeURIComponent(query)}`;
+
+  const token = await getAccessToken(credentials);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (response.status === 401) {
+    // The cached token went stale early. One retry, with a fresh one.
+    accessToken = null;
+    const retry = await fetch(url, {
+      headers: { Authorization: `Bearer ${await getAccessToken(credentials)}` },
+    });
+    if (!retry.ok) throw new Error(`Spotify answered ${retry.status} searching`);
+    return readRecordings(await retry.json());
+  }
+  if (response.status === 403) {
+    searchRefused = true;
+    // Spotify's own words, because a 403 here has more than one cause - an app
+    // whose owner is not Premium, and an app still restricted to the accounts
+    // listed in its dashboard, say the same status and different sentences,
+    // and only one of those is something the owner can fix.
+    const reason = await response.text().catch(() => '');
+    console.warn(
+      `Spotify will not let this app search; falling back to MusicBrainz alone. ${reason}`.trim()
+    );
+    return [];
+  }
+  if (!response.ok) throw new Error(`Spotify answered ${response.status} searching`);
+  return readRecordings(await response.json());
+}
+
+function readRecordings(body: any): SpotifyRecording[] {
+  const items = body?.tracks?.items;
+  if (!Array.isArray(items)) return [];
+  const out: SpotifyRecording[] = [];
+  for (const item of items) {
+    const isrc = item?.external_ids?.isrc;
+    // Plenty of tracks carry no code, and a track object can come back null
+    // where the catalogue has a hole.
+    if (typeof isrc !== 'string' || !isrc) continue;
+    out.push({
+      isrc: isrc.toUpperCase(),
+      durationMs: typeof item.duration_ms === 'number' ? item.duration_ms : undefined,
+      popularity: typeof item.popularity === 'number' ? item.popularity : undefined,
+    });
+  }
+  return out;
 }
