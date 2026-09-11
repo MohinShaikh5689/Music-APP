@@ -7,14 +7,13 @@ import TrackPlayer, {
   State,
 } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
-import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from './artwork';
+import { artworkUrl, FULL_ART_PX } from './artwork';
 import { notePlayed } from './history';
 import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
 import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downloads';
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
 import { getRadioTracks, resolveStream, type TrackSummary } from './music';
-import { NowPlayingWidget } from '../../modules/now-playing-widget';
 import { shuffled } from './shuffle';
 
 let setupPromise: Promise<void> | null = null;
@@ -471,42 +470,6 @@ export function notePlaybackPosition(positionSec: number): void {
   }
 }
 
-/**
- * Tells the home screen widget what is playing.
- *
- * Never awaited and never able to fail the thing that triggered it: a widget
- * is a courtesy, and a song must not wait on one. The artwork is sent at list
- * size rather than full - a widget draws it at most a couple of hundred points
- * across, and the full frame is a third of a megabyte to fetch and store for
- * no gain.
- */
-function publishToWidget(track: TrackSummary | null, isPlaying: boolean): void {
-  if (!NowPlayingWidget) return;
-  try {
-    if (!track) {
-      NowPlayingWidget.clear();
-      return;
-    }
-    NowPlayingWidget.publish(
-      track.title,
-      track.artist,
-      artworkUrl(track.thumbnailUrl, THUMB_ART_PX) ?? null,
-      isPlaying
-    ).catch(() => {});
-  } catch {
-    // An older build without the module, or one built without the app group.
-  }
-}
-
-/**
- * Called on every playback state change, so the widget follows along without
- * the player having to remember to tell it at each of the dozen places that
- * start or stop the music.
- */
-export function syncWidget(isPlaying: boolean): void {
-  publishToWidget(currentTrack ?? queue[queueIndex] ?? null, isPlaying);
-}
-
 /** Moves playback, and remembers where to, for every seek in the app. */
 export async function seekTo(positionSec: number): Promise<void> {
   notePlaybackPosition(positionSec);
@@ -754,9 +717,6 @@ async function loadAndPlay(
   // playing reads to SwiftAudioEx as an external pause and stops it.
   if (startAtSec > 1) await TrackPlayer.seekTo(startAtSec);
   await TrackPlayer.play();
-  // Straight away rather than waiting on the state event: the song and its
-  // cover are known now, and a widget a second behind the phone looks broken.
-  publishToWidget(track, true);
 }
 
 export { Event };
@@ -1070,8 +1030,6 @@ export function removeFromQueue(index: number): void {
  * business but the listener who built them.
  */
 export async function stopAndForgetQueue(): Promise<void> {
-  // Nothing of the last account's listening left on the home screen.
-  publishToWidget(null, false);
   queue = [];
   queueIndex = -1;
   playOrder = [];

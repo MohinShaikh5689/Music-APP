@@ -15,11 +15,6 @@
           "audio"
         ],
         "MusicHapticsSupported": true
-      },
-      "entitlements": {
-        "com.apple.security.application-groups": [
-          "group.com.mohin.tactus"
-        ]
       }
     },
     "android": {
@@ -45,25 +40,6 @@
           "backgroundColor": "#208AEF",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
-        }
-      ],
-      "@bacons/apple-targets",
-      [
-        "react-native-android-widget",
-        {
-          "widgets": [
-            {
-              "name": "NowPlaying",
-              "label": "Now Playing",
-              "description": "Shows the currently playing track with playback controls.",
-              "minWidth": "220dp",
-              "minHeight": "110dp",
-              "targetCellWidth": 4,
-              "targetCellHeight": 2,
-              "resizeMode": "horizontal|vertical",
-              "widgetFeatures": "reconfigurable"
-            }
-          ]
         }
       ],
       "react-native-quick-crypto",
