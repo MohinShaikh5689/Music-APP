@@ -1,0 +1,403 @@
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { GlassSurface } from '@/components/glass-surface';
+import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useDownloads } from '@/hooks/use-downloads';
+import { useTheme } from '@/hooks/use-theme';
+import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
+import { useAuth } from '@/lib/auth';
+import { confirmDestructive } from '@/lib/confirm';
+import {
+  clearHistory,
+  clearStats,
+  getStatsSnapshot,
+  subscribeToStats,
+  summarise,
+} from '@/lib/history';
+import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
+import { forgetIsrc } from '@/lib/isrc';
+import { getQueueSnapshot, playTrack, subscribeToQueue } from '@/lib/player';
+import { getSpotifyCredentials } from '@/lib/spotify';
+
+/**
+ * Everything about this listener rather than about the music.
+ *
+ * Not a profile: there is one account and nobody to show it to. What it is
+ * for is the things that had nowhere to live - how much of the phone the
+ * downloads take, what has actually been listened to, the Spotify keys that
+ * were buried inside the playlist import sheet, and signing out, which was
+ * hiding in a menu about playlists.
+ */
+export default function YouScreen() {
+  const theme = useTheme();
+  const { session, signOut } = useAuth();
+  const downloads = useDownloads();
+  const listBottomPadding = useListBottomPadding();
+  const stats = useSyncExternalStore(subscribeToStats, getStatsSnapshot, getStatsSnapshot);
+  const haptics = useSyncExternalStore(subscribeToHaptics, getHapticsState, getHapticsState);
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  const [cleared, setCleared] = useState(false);
+
+  const summary = useMemo(() => summarise(stats), [stats]);
+  const saved = Object.keys(downloads.tracks).length;
+  // Added up from the snapshot rather than read from the store, so the figure
+  // moves exactly when the screen redraws and never disagrees with the count
+  // above it.
+  const bytes = useMemo(
+    () => Object.values(downloads.tracks).reduce((total, file) => total + file.bytes, 0),
+    [downloads.tracks]
+  );
+  const playing = queue.tracks[queue.index];
+
+  const onClear = useCallback(async () => {
+    const goAhead = await confirmDestructive({
+      title: 'Clear listening history?',
+      message: 'What you have played, and the tallies on this page, are forgotten.',
+      confirmLabel: 'Clear',
+    });
+    if (!goAhead) return;
+    clearHistory();
+    clearStats();
+    setCleared(true);
+  }, []);
+
+  return (
+    <ThemedView style={styles.container}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <ScrollView contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
+          <ThemedText style={styles.title}>You</ThemedText>
+          {session?.user.email ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              {session.user.email}
+            </ThemedText>
+          ) : null}
+
+          <Card title="Listening">
+            <View style={styles.figures}>
+              <Figure label="Songs" value={`${summary.songs}`} />
+              <Figure label="Plays" value={`${summary.plays}`} />
+              <Figure label="Hours" value={hours(summary.seconds)} />
+            </View>
+            {summary.topSongs.length ? (
+              <>
+                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.subhead}>
+                  Most listened
+                </ThemedText>
+                {summary.topSongs.map((entry) => (
+                  <Pressable
+                    key={entry.track.videoId}
+                    onPress={() => playTrack(entry.track).catch(() => {})}
+                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                    <Image
+                      source={{ uri: artworkUrl(entry.track.thumbnailUrl, THUMB_ART_PX) }}
+                      contentFit="cover"
+                      style={[styles.art, { backgroundColor: theme.backgroundElement }]}
+                    />
+                    <View style={styles.rowText}>
+                      <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                        {entry.track.title}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                        {entry.track.artist}
+                      </ThemedText>
+                    </View>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {minutes(entry.seconds)}
+                    </ThemedText>
+                  </Pressable>
+                ))}
+              </>
+            ) : (
+              <ThemedText type="small" themeColor="textSecondary">
+                Nothing counted yet. Play something.
+              </ThemedText>
+            )}
+
+            {summary.topArtists.length ? (
+              <>
+                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.subhead}>
+                  Most listened artists
+                </ThemedText>
+                <View style={styles.chips}>
+                  {summary.topArtists.map((entry) => (
+                    <View
+                      key={entry.artist}
+                      style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
+                      <ThemedText type="small" numberOfLines={1}>
+                        {entry.artist}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {minutes(entry.seconds)}
+                      </ThemedText>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : null}
+          </Card>
+
+          <Card title="Downloads">
+            <Line
+              label={saved === 1 ? '1 song on this phone' : `${saved} songs on this phone`}
+              value={size(bytes)}
+            />
+            {downloads.active ? (
+              <Line label="Downloading now" value={downloads.active.title} />
+            ) : null}
+            <ThemedText type="small" themeColor="textSecondary">
+              Downloads are removed from the playlist they were saved for.
+            </ThemedText>
+          </Card>
+
+          <Card title="Music Haptics">
+            <Pressable
+              onPress={() => Linking.openSettings().catch(() => {})}
+              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
+              <Line
+                label={hapticsLabel(haptics) ?? 'Not available on this device'}
+                value="Settings"
+              />
+            </Pressable>
+            {/* The escape hatch for a song that settled on the wrong code.
+                Forgetting it makes the next play look it up again from
+                nothing, which is the only way back once one is remembered. */}
+            <Pressable
+              onPress={() => {
+                if (!playing) return;
+                forgetIsrc(playing.videoId);
+                setCleared(true);
+              }}
+              disabled={!playing}
+              style={({ pressed }) => [
+                styles.tappable,
+                { opacity: playing ? 1 : 0.4 },
+                pressed && styles.pressed,
+              ]}>
+              <Line
+                label="Look up the playing song again"
+                value={playing ? playing.title : 'Nothing playing'}
+              />
+            </Pressable>
+          </Card>
+
+          <Card title="Spotify">
+            <ThemedText type="small" themeColor="textSecondary">
+              {getSpotifyCredentials()
+                ? 'Keys saved. Whole playlists import, and songs are identified faster.'
+                : 'No keys. Imports stop at fifty songs and identifying falls to MusicBrainz.'}
+            </ThemedText>
+            <Pressable
+              onPress={() => router.push('/library')}
+              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
+              <Line label="Set them in Library, under Import" value="Open" />
+            </Pressable>
+          </Card>
+
+          <Card title="History">
+            <Pressable
+              onPress={onClear}
+              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
+              <ThemedText style={{ color: theme.danger }}>Clear listening history</ThemedText>
+            </Pressable>
+            {cleared ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                Done.
+              </ThemedText>
+            ) : null}
+          </Card>
+
+          <GlassSurface style={styles.signOut}>
+            <Pressable
+              onPress={() => signOut().catch(() => {})}
+              style={({ pressed }) => [styles.signOutFill, pressed && styles.pressed]}>
+              <SymbolView
+                name={{
+                  ios: 'rectangle.portrait.and.arrow.right',
+                  android: 'logout',
+                  web: 'logout',
+                }}
+                size={18}
+                tintColor={theme.danger}
+                fallback={<ThemedText style={{ color: theme.danger }}>⇥</ThemedText>}
+              />
+              <ThemedText type="smallBold" style={{ color: theme.danger }}>
+                Sign out
+              </ThemedText>
+            </Pressable>
+          </GlassSurface>
+        </ScrollView>
+      </SafeAreaView>
+
+      <MiniPlayer />
+    </ThemedView>
+  );
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.card, { backgroundColor: theme.backgroundElement + '66' }]}>
+      <ThemedText style={styles.cardTitle}>{title}</ThemedText>
+      {children}
+    </View>
+  );
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.figure}>
+      <ThemedText style={styles.figureValue}>{value}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
+function Line({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.line}>
+      <ThemedText style={styles.lineLabel} numberOfLines={2}>
+        {label}
+      </ThemedText>
+      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+        {value}
+      </ThemedText>
+    </View>
+  );
+}
+
+/** One decimal below ten hours, whole numbers after, so it always reads short. */
+function hours(seconds: number): string {
+  const value = seconds / 3600;
+  return value < 10 ? value.toFixed(1) : `${Math.round(value)}`;
+}
+
+function minutes(seconds: number): string {
+  const value = Math.round(seconds / 60);
+  return value < 60 ? `${value}m` : `${Math.floor(value / 60)}h ${value % 60}m`;
+}
+
+function size(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 1024 ? `${mb.toFixed(0)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.three,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+  },
+  title: {
+    fontSize: 34,
+    lineHeight: 41,
+    fontWeight: '800',
+    paddingTop: Spacing.two,
+  },
+  card: {
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  cardTitle: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+  },
+  subhead: {
+    paddingTop: Spacing.two,
+  },
+  figures: {
+    flexDirection: 'row',
+    gap: Spacing.four,
+  },
+  figure: {
+    gap: 2,
+  },
+  figureValue: {
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '800',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  art: {
+    width: 40,
+    height: 40,
+    borderRadius: Spacing.one + 2,
+  },
+  rowText: {
+    flex: 1,
+  },
+  rowTitle: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+    maxWidth: '100%',
+  },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+    paddingVertical: Spacing.one,
+  },
+  lineLabel: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  tappable: {
+    borderRadius: Spacing.two,
+  },
+  signOut: {
+    borderRadius: 999,
+    overflow: 'hidden',
+    alignSelf: 'center',
+  },
+  signOutFill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.five,
+    paddingVertical: Spacing.three,
+  },
+  pressed: {
+    opacity: 0.6,
+  },
+});

@@ -68,10 +68,6 @@ export function downloadTrack(_track: TrackSummary): void {}
 
 export function removeTrackDownload(_videoId: string): void {}
 
-export function downloadedBytes(): number {
-  return 0;
-}
-
 export function playlistDownloadState(
   _current: DownloadsSnapshot,
   _playlistId: string,

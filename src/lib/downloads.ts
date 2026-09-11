@@ -466,11 +466,6 @@ export function removeTrackDownload(videoId: string): void {
   collect();
 }
 
-/** Bytes held on disk, for telling someone what their library costs. */
-export function downloadedBytes(): number {
-  return Object.values(read().saved).reduce((total, file) => total + file.bytes, 0);
-}
-
 export interface PlaylistDownloadState {
   /** The song of this playlist being fetched right now, if any. */
   activeTitle: string | null;
