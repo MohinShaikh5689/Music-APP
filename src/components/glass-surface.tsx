@@ -6,6 +6,12 @@ import { useTheme } from '@/hooks/use-theme';
 
 interface GlassSurfaceProps {
   style?: StyleProp<ViewStyle>;
+  /**
+   * Tints the glass, for a surface that is selected. It doubles as the fill
+   * where liquid glass is unavailable, so a selected control still reads as
+   * selected rather than flattening into the unselected ones.
+   */
+  tintColor?: string;
   children: ReactNode;
 }
 
@@ -14,14 +20,25 @@ interface GlassSurfaceProps {
 // otherwise leave the content unreadable over whatever is behind it.
 const supportsGlass = isLiquidGlassAvailable();
 
-export function GlassSurface({ style, children }: GlassSurfaceProps) {
+/**
+ * Whether the real material is in play, for the few places that have to dress
+ * differently around it - a scrim behind glass has to stay light, because the
+ * glass samples whatever is behind it and a heavy one turns it into flat grey.
+ */
+export const supportsLiquidGlass = supportsGlass;
+
+export function GlassSurface({ style, tintColor, children }: GlassSurfaceProps) {
   const theme = useTheme();
 
   if (!supportsGlass) {
-    return <View style={[style, { backgroundColor: theme.backgroundElement }]}>{children}</View>;
+    return (
+      <View style={[style, { backgroundColor: tintColor ?? theme.backgroundElement }]}>
+        {children}
+      </View>
+    );
   }
   return (
-    <GlassView style={[style, styles.glass]} glassEffectStyle="regular">
+    <GlassView style={[style, styles.glass]} glassEffectStyle="regular" tintColor={tintColor}>
       {children}
     </GlassView>
   );

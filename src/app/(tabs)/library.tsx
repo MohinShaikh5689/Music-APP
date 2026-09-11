@@ -9,6 +9,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -16,7 +17,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthPanel } from '@/components/auth-panel';
-import { GlassSurface } from '@/components/glass-surface';
+import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
 import { ThemedText } from '@/components/themed-text';
@@ -95,13 +96,24 @@ export default function LibraryScreen() {
     );
   }
 
+  // No "Library" heading here: signed out there is no library yet, and the
+  // form's own headline is the page. Centred and scrollable so it sits properly
+  // on a tall screen and still reaches its button on a short one.
   if (!session) {
     return (
       <ThemedView style={styles.container}>
-        <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-          <ThemedText style={styles.title}>Library</ThemedText>
-          <AuthPanel />
-        </SafeAreaView>
+        <KeyboardAvoidingView
+          style={styles.container}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+            <ScrollView
+              contentContainerStyle={styles.authContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}>
+              <AuthPanel />
+            </ScrollView>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
         <MiniPlayer />
       </ThemedView>
     );
@@ -217,9 +229,12 @@ export default function LibraryScreen() {
         animationType="fade"
         transparent
         onRequestClose={() => setMenuOpen(false)}>
-        <Pressable style={styles.scrim} onPress={() => setMenuOpen(false)} />
+        <Pressable
+          style={[styles.scrim, supportsLiquidGlass && styles.scrimUnderGlass]}
+          onPress={() => setMenuOpen(false)}
+        />
         <View style={styles.menuWrap} pointerEvents="box-none">
-          <ThemedView style={styles.menu}>
+          <GlassSurface style={styles.menu}>
             <Pressable
               onPress={() => {
                 setMenuOpen(false);
@@ -255,7 +270,7 @@ export default function LibraryScreen() {
               />
               <ThemedText style={[styles.menuLabel, { color: theme.danger }]}>Sign out</ThemedText>
             </Pressable>
-          </ThemedView>
+          </GlassSurface>
         </View>
       </Modal>
 
@@ -334,6 +349,11 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  authContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingBottom: Spacing.six,
+  },
   headerButtons: {
     flexDirection: 'row',
     gap: Spacing.two,
@@ -356,6 +376,13 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: '#00000080',
+  },
+  // Barely there under real glass, which takes its look from whatever it is
+  // over: a full-strength scrim leaves nothing to refract and the menu comes
+  // out flat. Without glass the menu is a solid panel and the scrim is the
+  // only thing separating it from the page, so it keeps its weight.
+  scrimUnderGlass: {
+    backgroundColor: '#00000026',
   },
   menuWrap: {
     flex: 1,

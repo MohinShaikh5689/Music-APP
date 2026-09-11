@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { loadLikes } from './likes';
+
 import { supabase } from './supabase';
 
 interface AuthValue {
@@ -8,7 +10,8 @@ interface AuthValue {
   /** False until the stored session has been read, so nothing flashes. */
   ready: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  /** True if the account was signed in outright, false if it needs confirming. */
+  signUp: (email: string, password: string) => Promise<boolean>;
   signOut: () => Promise<void>;
 }
 
@@ -38,10 +41,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
       },
       signUp: async (email, password) => {
-        // The project has confirmations turned off, so this signs the account
-        // in as well rather than leaving it waiting on an email.
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { data, error } = await supabase.auth.signUp({ email, password });
         if (error) throw error;
+        // With confirmations off this comes back signed in. Reported rather
+        // than assumed: that is a setting on the project, and if it is ever
+        // turned on the form has to say so instead of appearing to do nothing.
+        return !!data.session;
       },
       signOut: async () => {
         const { error } = await supabase.auth.signOut();
@@ -50,6 +55,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [session, ready]
   );
+
+  // The liked songs follow the account, and a heart can be tapped from the
+  // mini player on any tab - so they are read here rather than by whichever
+  // screen happens to be open. Signing out empties them.
+  useEffect(() => {
+    loadLikes(session?.user.id).catch(() => {
+      // A library that could not be read leaves every heart empty, which is
+      // recoverable by tapping one; failing to start the app is not.
+    });
+  }, [session?.user.id]);
 
   return <AuthContext value={value}>{children}</AuthContext>;
 }

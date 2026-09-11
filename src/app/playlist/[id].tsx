@@ -18,17 +18,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ColorTint } from '@/components/color-tint';
 import { DraggableTrackList } from '@/components/draggable-track-list';
 import { GlassSurface } from '@/components/glass-surface';
+import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX } from '@/lib/artwork';
+import { confirmDestructive } from '@/lib/confirm';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
-import { playTrack } from '@/lib/player';
+import { useAuth } from '@/lib/auth';
+import { suggestCoverUrl } from '@/lib/cover-suggest';
+import { getLikedPlaylistId, refreshLikes } from '@/lib/likes';
+import { addToQueue, playTrack } from '@/lib/player';
+import { shuffled } from '@/lib/shuffle';
 import {
+  adoptCover,
   deletePlaylist,
   describeImageUrl,
   getPlaylist,
@@ -46,6 +53,7 @@ export default function PlaylistPage() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id: string; name?: string; imageUrl?: string }>();
   const playlistId = params.id;
+  const userId = useAuth().session?.user.id;
   // Null until the first load lands; see the same note on the library screen.
   const [tracks, setTracks] = useState<TrackSummary[] | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -56,6 +64,10 @@ export default function PlaylistPage() {
   const [editingImage, setEditingImage] = useState(false);
   const [draftUrl, setDraftUrl] = useState('');
   const [savingImage, setSavingImage] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  // Bumped on each press so asking again gives a different picture rather than
+  // the same one back.
+  const [suggestionNonce, setSuggestionNonce] = useState(0);
   const [imageError, setImageError] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | undefined>(undefined);
   const [tint, setTint] = useState<string | null>(null);
@@ -74,10 +86,17 @@ export default function PlaylistPage() {
       .catch(() => {});
 
     getPlaylistTracks(playlistId)
-      .then((result) => {
+      .then(async (result) => {
         if (cancelled) return;
         setTracks(result);
         setError(null);
+        // Catches up the playlists that were made before songs started
+        // bringing a cover with them. The write only lands on a playlist that
+        // has none, so opening one that does costs a no-op.
+        const first = result[0]?.thumbnailUrl;
+        if (!first) return;
+        await adoptCover(playlistId, first).catch(() => {});
+        if (!cancelled) setImageUrl((current) => current ?? first);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -124,28 +143,69 @@ export default function PlaylistPage() {
 
   const onShuffle = useCallback(() => {
     if (!tracks?.length) return;
-    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
-    const art = artworkUrl(shuffled[0].thumbnailUrl, FULL_ART_PX);
+    const order = shuffled(tracks);
+    const art = artworkUrl(order[0].thumbnailUrl, FULL_ART_PX);
     if (art) Image.prefetch(art).catch(() => {});
-    playTrack(shuffled[0], { queue: shuffled, index: 0 }).catch((err) =>
+    playTrack(order[0], { queue: order, index: 0 }).catch((err) =>
       setError(err instanceof Error ? err.message : 'Playback failed')
     );
   }, [tracks]);
 
   const onRemove = useCallback(
-    async (videoId: string) => {
-      // Removed here first so the row goes as it is tapped; a failure puts it
+    async (song: TrackSummary) => {
+      // Asked even from the menu: taking a song out of a playlist cannot be
+      // undone from here, and the menu is one tap from the row that plays it.
+      const goAhead = await confirmDestructive({
+        title: 'Remove from this playlist?',
+        message: `${song.title} will be taken out of this playlist.`,
+        confirmLabel: 'Remove',
+      });
+      if (!goAhead) return;
+
+      // Removed here first so the row goes as it is confirmed; a failure puts it
       // back by reloading rather than by guessing.
-      setTracks((current) => (current ?? []).filter((track) => track.videoId !== videoId));
+      setTracks((current) => (current ?? []).filter((track) => track.videoId !== song.videoId));
       try {
-        await removeTrackFromPlaylist(playlistId, videoId);
+        await removeTrackFromPlaylist(playlistId, song.videoId);
+        // Liked songs are a playlist like any other, so this is also how a
+        // song gets unliked. Every heart in the app has to hear about it.
+        if (userId && playlistId === getLikedPlaylistId()) {
+          refreshLikes(userId).catch(() => {});
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not remove that song');
         refresh();
       }
     },
-    [playlistId, refresh]
+    [playlistId, refresh, userId]
   );
+
+  /**
+   * The row menu. Closed before anything happens, so a confirmation is not
+   * asked from behind a sheet that is still covering the list.
+   */
+  const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
+  const trackActions: TrackAction[] = [
+    {
+      key: 'queue',
+      label: 'Add to queue',
+      icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
+      onPress: (song) => {
+        setActionsFor(null);
+        addToQueue(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
+      key: 'remove',
+      label: 'Remove from this playlist',
+      icon: { ios: 'trash', android: 'delete', web: 'delete' },
+      destructive: true,
+      onPress: (song) => {
+        setActionsFor(null);
+        onRemove(song);
+      },
+    },
+  ];
 
   const onSaveImage = useCallback(async () => {
     setSavingImage(true);
@@ -362,7 +422,7 @@ export default function PlaylistPage() {
         <DraggableTrackList
           tracks={tracks ?? []}
           onPlay={onPlay}
-          onRemove={onRemove}
+          onShowActions={setActionsFor}
           onReorder={onReorder}
           refreshing={refreshing}
           onRefresh={refresh}
@@ -391,7 +451,7 @@ export default function PlaylistPage() {
           style={styles.dialogWrap}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           pointerEvents="box-none">
-          <ThemedView style={styles.dialog}>
+          <GlassSurface style={styles.dialog}>
             <ThemedText style={styles.dialogTitle}>Cover image</ThemedText>
             {/* A link, not an upload: there is no storage bucket behind this. */}
             <ThemedText type="small" themeColor="textSecondary">
@@ -402,21 +462,66 @@ export default function PlaylistPage() {
                 {imageError}
               </ThemedText>
             ) : null}
-            <TextInput
-              value={draftUrl}
-              onChangeText={setDraftUrl}
-              onSubmitEditing={onSaveImage}
-              placeholder="https://"
-              placeholderTextColor={theme.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="done"
-              style={[
-                styles.dialogInput,
-                { backgroundColor: theme.backgroundElement, color: theme.text },
-              ]}
-            />
+
+            {/* Fills the field rather than saving outright: the link is still
+                checked and still confirmed, and the picture is a stranger's
+                photograph matched on a word, so it is worth a second look. */}
+            <Pressable
+              onPress={async () => {
+                setSuggesting(true);
+                setImageError(null);
+                try {
+                  const name = params.name ?? '';
+                  setDraftUrl(await suggestCoverUrl(name, suggestionNonce));
+                  setSuggestionNonce((nonce) => nonce + 1);
+                } catch (err) {
+                  setImageError(
+                    err instanceof Error ? err.message : 'Could not find a picture for that name'
+                  );
+                } finally {
+                  setSuggesting(false);
+                }
+              }}
+              disabled={suggesting}
+              style={({ pressed }) => [
+                styles.suggestButton,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              {suggesting ? (
+                <ActivityIndicator size="small" color={theme.accent} />
+              ) : (
+                <>
+                  <SymbolView
+                    name={{ ios: 'wand.and.stars', android: 'auto_awesome', web: 'auto_awesome' }}
+                    size={18}
+                    tintColor={theme.accent}
+                    fallback={<ThemedText style={{ color: theme.accent }}>✦</ThemedText>}
+                  />
+                  <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                    {suggestionNonce ? 'Try another picture' : 'Find one from the name'}
+                  </ThemedText>
+                </>
+              )}
+            </Pressable>
+            {/* The field's own fill is the glass. A TextInput cannot be one
+                itself - the effect is a view, and the text has to sit on top
+                of it - so the glass is the frame and the input inside it is
+                left transparent. */}
+            <GlassSurface style={styles.dialogField}>
+              <TextInput
+                value={draftUrl}
+                onChangeText={setDraftUrl}
+                onSubmitEditing={onSaveImage}
+                placeholder="https://"
+                placeholderTextColor={theme.textSecondary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="done"
+                style={[styles.dialogInput, { color: theme.text }]}
+              />
+            </GlassSurface>
             <View style={styles.dialogButtons}>
               <Pressable onPress={() => setEditingImage(false)} hitSlop={10}>
                 <ThemedText type="smallBold" themeColor="textSecondary">
@@ -433,9 +538,15 @@ export default function PlaylistPage() {
                 )}
               </Pressable>
             </View>
-          </ThemedView>
+          </GlassSurface>
         </KeyboardAvoidingView>
       </Modal>
+
+      <TrackActionsSheet
+        track={actionsFor}
+        actions={trackActions}
+        onClose={() => setActionsFor(null)}
+      />
 
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
@@ -539,7 +650,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#00000080',
+    // Lighter than a solid dialog's would be: the glass above takes its look
+    // from whatever is behind it, and a full-strength scrim leaves it flat.
+    backgroundColor: '#00000059',
   },
   dialogWrap: {
     flex: 1,
@@ -559,11 +672,23 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     fontWeight: '700',
   },
-  dialogInput: {
+  dialogField: {
     borderRadius: Spacing.two,
+    overflow: 'hidden',
+  },
+  dialogInput: {
     paddingHorizontal: Spacing.three,
     height: 44,
     fontSize: 16,
+  },
+  suggestButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.two,
+    minHeight: 40,
   },
   dialogButtons: {
     flexDirection: 'row',

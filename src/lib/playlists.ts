@@ -18,6 +18,7 @@ interface TrackRow {
   video_id: string;
   title: string;
   artist: string;
+  artist_id: string | null;
   album: string | null;
   duration_seconds: number | null;
   thumbnail_url: string | null;
@@ -28,6 +29,7 @@ function toTrack(row: TrackRow): TrackSummary {
     videoId: row.video_id,
     title: row.title,
     artist: row.artist,
+    artistId: row.artist_id ?? undefined,
     album: row.album ?? undefined,
     durationSeconds: row.duration_seconds ?? undefined,
     thumbnailUrl: row.thumbnail_url ?? undefined,
@@ -143,11 +145,32 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
 export async function getPlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
   const { data, error } = await supabase
     .from(PLAYLIST_TRACKS_TABLE)
-    .select('video_id, title, artist, album, duration_seconds, thumbnail_url')
+    .select('video_id, title, artist, artist_id, album, duration_seconds, thumbnail_url')
     .eq('playlist_id', playlistId)
     .order('position', { ascending: true });
   if (error) throw error;
   return (data ?? []).map(toTrack);
+}
+
+/**
+ * Gives a playlist with no cover the artwork of a song in it.
+ *
+ * Written once, into image_url, rather than worked out whenever a list is
+ * drawn: the library and the home page would otherwise each have to ask the
+ * server for a song per playlist just to show a thumbnail. The `is null` on
+ * the update is what makes it one-time - a playlist that already has a cover,
+ * whether chosen or adopted this way, is left alone, and the write is a no-op
+ * server-side rather than a read followed by a decision.
+ */
+export async function adoptCover(playlistId: string, thumbnailUrl: string | undefined): Promise<void> {
+  if (!thumbnailUrl) return;
+  // Not awaited by callers for its result and never fatal: a playlist without
+  // a cover is a cosmetic problem, and the song is already in it.
+  await supabase
+    .from(PLAYLISTS_TABLE)
+    .update({ image_url: thumbnailUrl })
+    .eq('id', playlistId)
+    .is('image_url', null);
 }
 
 /**
@@ -169,6 +192,7 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
       video_id: track.videoId,
       title: track.title,
       artist: track.artist,
+      artist_id: track.artistId ?? null,
       album: track.album ?? null,
       duration_seconds: track.durationSeconds ?? null,
       thumbnail_url: track.thumbnailUrl ?? null,
@@ -179,6 +203,7 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
     { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
   );
   if (error) throw error;
+  await adoptCover(playlistId, track.thumbnailUrl).catch(() => {});
 }
 
 /**
@@ -198,6 +223,7 @@ export async function addTracksToPlaylist(
       video_id: track.videoId,
       title: track.title,
       artist: track.artist,
+      artist_id: track.artistId ?? null,
       album: track.album ?? null,
       duration_seconds: track.durationSeconds ?? null,
       thumbnail_url: track.thumbnailUrl ?? null,
@@ -209,6 +235,9 @@ export async function addTracksToPlaylist(
     { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
   );
   if (error) throw error;
+  // Only the first block of an import: the later ones cannot be the playlist's
+  // first song, and the update is pointless once a cover is set.
+  if (startIndex === 0) await adoptCover(playlistId, tracks[0].thumbnailUrl).catch(() => {});
 }
 
 /**
@@ -228,6 +257,7 @@ export async function setPlaylistOrder(playlistId: string, tracks: TrackSummary[
         video_id: track.videoId,
         title: track.title,
         artist: track.artist,
+        artist_id: track.artistId ?? null,
         album: track.album ?? null,
         duration_seconds: track.durationSeconds ?? null,
         thumbnail_url: track.thumbnailUrl ?? null,
