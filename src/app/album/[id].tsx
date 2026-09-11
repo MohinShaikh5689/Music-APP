@@ -1,0 +1,365 @@
+import { Image } from 'expo-image';
+import { router, useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ColorTint } from '@/components/color-tint';
+import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { artworkUrl, FULL_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
+import { averageArtworkColor } from '@/lib/artwork-color';
+import { formatDuration } from '@/lib/format-duration';
+import { getAlbumTracks, type TrackSummary } from '@/lib/music';
+import { addToQueue, playTrack } from '@/lib/player';
+import { shuffled } from '@/lib/shuffle';
+
+/** The cover is the centrepiece, as on the playlist page. */
+const COVER = 240;
+const PLAY_BUTTON = 76;
+const SIDE_BUTTON = 52;
+
+/**
+ * One album's songs.
+ *
+ * Tapping an album used to fetch its tracks and start playing them, on the
+ * grounds that there was no screen worth putting in between. There is now: the
+ * running order is part of what an album is, and this is the one place a song
+ * on it can be queued or saved on its own rather than the whole record at once.
+ */
+export default function AlbumPage() {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{
+    id: string;
+    title?: string;
+    subtitle?: string;
+    thumbnailUrl?: string;
+  }>();
+  const albumId = params.id;
+  const [loaded, setLoaded] = useState<{ id: string; tracks: TrackSummary[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
+  const [tint, setTint] = useState<string | null>(null);
+  const listBottomPadding = useListBottomPadding();
+
+  const cover = artworkUrl(params.thumbnailUrl, FULL_ART_PX);
+  // Null while this album's songs are still on their way, which is what the
+  // page draws its loading state from.
+  const tracks = loaded && loaded.id === albumId ? loaded.tracks : null;
+
+  useEffect(() => {
+    let cancelled = false;
+    getAlbumTracks(albumId, { artist: params.subtitle, thumbnailUrl: params.thumbnailUrl })
+      .then((result) => {
+        if (cancelled) return;
+        setLoaded({ id: albumId, tracks: result });
+        setError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoaded({ id: albumId, tracks: [] });
+        setError(err instanceof Error ? err.message : 'Could not open that album');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumId, params.subtitle, params.thumbnailUrl]);
+
+  // Colours the page from the cover, the way the playlist and artist pages do.
+  useEffect(() => {
+    let cancelled = false;
+    const sample = artworkUrl(params.thumbnailUrl, TINT_SAMPLE_PX);
+    if (!sample) return;
+    averageArtworkColor(sample)
+      .then((colour) => {
+        if (!cancelled) setTint(colour);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [params.thumbnailUrl]);
+
+  const playFrom = useCallback((list: TrackSummary[], index: number) => {
+    if (!list.length) return;
+    const art = artworkUrl(list[index].thumbnailUrl, FULL_ART_PX);
+    if (art) Image.prefetch(art).catch(() => {});
+    playTrack(list[index], { queue: list, index }).catch((err) =>
+      setError(err instanceof Error ? err.message : 'Playback failed')
+    );
+  }, []);
+
+  const actions: TrackAction[] = [
+    {
+      key: 'queue',
+      label: 'Add to the queue',
+      icon: { ios: 'text.badge.plus', android: 'queue_music', web: 'queue_music' },
+      onPress: (track) => {
+        setActionsFor(null);
+        addToQueue(track).catch(() => {});
+      },
+    },
+    {
+      key: 'artist',
+      label: 'Go to the artist',
+      icon: { ios: 'person', android: 'person', web: 'person' },
+      onPress: (track) => {
+        setActionsFor(null);
+        if (!track.artistId) return;
+        router.push({
+          pathname: '/artist/[id]',
+          params: { id: track.artistId, name: track.artist },
+        });
+      },
+    },
+  ];
+
+  return (
+    <ThemedView style={styles.container}>
+      <ColorTint tint={tint} />
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + Spacing.five, paddingBottom: listBottomPadding },
+        ]}>
+        <Image
+          source={{ uri: cover }}
+          contentFit="cover"
+          style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
+        />
+        <ThemedText style={styles.title} numberOfLines={2}>
+          {params.title ?? 'Album'}
+        </ThemedText>
+        {params.subtitle ? (
+          <ThemedText themeColor="textSecondary" numberOfLines={1}>
+            {params.subtitle}
+          </ThemedText>
+        ) : null}
+        <ThemedText type="small" themeColor="textSecondary">
+          {tracks === null ? 'Loading' : tracks.length === 1 ? '1 song' : `${tracks.length} songs`}
+        </ThemedText>
+
+        {error ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+            <ThemedText type="small" style={{ color: theme.danger }}>
+              {error}
+            </ThemedText>
+          </View>
+        ) : null}
+
+        <View style={styles.buttons}>
+          <Pressable
+            onPress={() => tracks && playFrom(shuffled(tracks), 0)}
+            disabled={!tracks?.length}
+            accessibilityLabel="Shuffle"
+            style={({ pressed }) => [
+              styles.circle,
+              { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+              size={22}
+              tintColor={theme.text}
+              fallback={<ThemedText>⤨</ThemedText>}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={() => tracks && playFrom(tracks, 0)}
+            disabled={!tracks?.length}
+            accessibilityLabel="Play"
+            style={({ pressed }) => [
+              styles.playButton,
+              { backgroundColor: theme.accent, opacity: tracks?.length ? 1 : 0.4 },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+              size={30}
+              tintColor="#fff"
+              fallback={<ThemedText style={{ color: '#fff' }}>▶</ThemedText>}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={async () => {
+              // One at a time: the queue's order is the album's order, and
+              // firing them off together would leave it to chance.
+              for (const track of tracks ?? []) await addToQueue(track);
+            }}
+            disabled={!tracks?.length}
+            accessibilityLabel="Add the album to the queue"
+            style={({ pressed }) => [
+              styles.circle,
+              { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={{ ios: 'text.badge.plus', android: 'queue_music', web: 'queue_music' }}
+              size={22}
+              tintColor={theme.text}
+              fallback={<ThemedText>＋</ThemedText>}
+            />
+          </Pressable>
+        </View>
+
+        {tracks === null ? (
+          <ActivityIndicator color={theme.text} style={styles.loader} />
+        ) : (
+          tracks.map((track, index) => (
+            <Pressable
+              key={`${track.videoId}-${index}`}
+              onPress={() => playFrom(tracks, index)}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+              {/* Numbered rather than covered: every song here shares one
+                  cover, so a column of the same thumbnail says nothing. */}
+              <ThemedText type="small" themeColor="textSecondary" style={styles.rowNumber}>
+                {index + 1}
+              </ThemedText>
+              <View style={styles.rowText}>
+                <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                  {track.title}
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                  {track.artist}
+                </ThemedText>
+              </View>
+              {formatDuration(track.durationSeconds) ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {formatDuration(track.durationSeconds)}
+                </ThemedText>
+              ) : null}
+              <Pressable
+                onPress={() => setActionsFor(track)}
+                hitSlop={10}
+                accessibilityLabel={`More options for ${track.title}`}
+                style={({ pressed }) => pressed && styles.pressed}>
+                <SymbolView
+                  name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                  size={20}
+                  tintColor={theme.textSecondary}
+                  fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
+                />
+              </Pressable>
+            </Pressable>
+          ))
+        )}
+      </ScrollView>
+
+      <Pressable
+        onPress={() => router.back()}
+        hitSlop={12}
+        accessibilityLabel="Back"
+        style={({ pressed }) => [
+          styles.backButton,
+          { top: insets.top + Spacing.one, backgroundColor: theme.background + '80' },
+          pressed && styles.pressed,
+        ]}>
+        <SymbolView
+          name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+          size={20}
+          tintColor={theme.text}
+          fallback={<ThemedText>‹</ThemedText>}
+        />
+      </Pressable>
+
+      <TrackActionsSheet track={actionsFor} actions={actions} onClose={() => setActionsFor(null)} />
+
+      <MiniPlayer hasTabBar={false} />
+    </ThemedView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  content: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    paddingHorizontal: Spacing.three,
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  cover: {
+    width: COVER,
+    height: COVER,
+    borderRadius: Spacing.three,
+    marginBottom: Spacing.three,
+  },
+  title: {
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  buttons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.four,
+    paddingVertical: Spacing.three,
+  },
+  playButton: {
+    width: PLAY_BUTTON,
+    height: PLAY_BUTTON,
+    borderRadius: PLAY_BUTTON / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circle: {
+    width: SIDE_BUTTON,
+    height: SIDE_BUTTON,
+    borderRadius: SIDE_BUTTON / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    width: '100%',
+    paddingVertical: Spacing.two,
+  },
+  rowNumber: {
+    width: 24,
+    textAlign: 'center',
+  },
+  rowText: {
+    flex: 1,
+    gap: 1,
+  },
+  rowTitle: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '500',
+  },
+  errorBanner: {
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  loader: {
+    paddingVertical: Spacing.four,
+  },
+  backButton: {
+    position: 'absolute',
+    left: Spacing.three,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.6,
+  },
+});

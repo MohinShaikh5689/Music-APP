@@ -30,6 +30,7 @@ export default function RootLayout() {
               artist page draws its own back button over the artwork. */}
             <Stack.Screen name="artist/[id]" />
             <Stack.Screen name="playlist/[id]" />
+            <Stack.Screen name="album/[id]" />
           </Stack>
           <AnimatedSplashOverlay />
           <InnertubeBridge />

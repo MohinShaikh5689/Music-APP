@@ -1,19 +1,35 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArtistInfoSheet } from '@/components/artist-info-sheet';
 import { ArtworkHeader } from '@/components/artwork-header';
+import { ColorTint } from '@/components/color-tint';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { artworkUrl, uncroppedArtworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
+import {
+  artworkUrl,
+  uncroppedArtworkUrl,
+  FULL_ART_PX,
+  THUMB_ART_PX,
+  TINT_SAMPLE_PX,
+} from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
 import {
@@ -23,10 +39,35 @@ import {
   type ArtistDetail,
   type TrackSummary,
 } from '@/lib/music';
-import { playTrack } from '@/lib/player';
+import { addToQueue, playTrack } from '@/lib/player';
+import { shuffled } from '@/lib/shuffle';
 
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
+/** The same centrepiece cover the playlist page uses. */
+const COVER = 240;
+/** Every song row is this tall, which is what lets a fold be compensated for. */
+const ROW_HEIGHT = 52 + Spacing.two * 2;
+
+/**
+ * A top-songs list is a whole playlist - fifty-odd rows, which buried the
+ * albums underneath it and made the page feel like a search result. Five is
+ * enough to recognise an artist by, and the rest is one tap away.
+ */
+const PREVIEW_ROWS = 5;
+/**
+ * Below this there is nothing worth collapsing: a nine-song list would
+ * otherwise grow a button to reveal its last two.
+ */
+const MIN_HIDDEN = 3;
+/** The container's height animates over this, so the rest of the page slides. */
+const REVEAL_MS = 320;
+/** Folding up is quicker than opening; nobody is reading what leaves. */
+const FOLD_MS = 180;
+/** Each revealed row trails the one above it, so the list unrolls. */
+const ROW_STAGGER_MS = 26;
+/** Past this the stagger stops adding, or a long list would crawl. */
+const STAGGER_LIMIT = 8;
 
 export default function ArtistPage() {
   const theme = useTheme();
@@ -50,12 +91,20 @@ export default function ArtistPage() {
     tracks: TrackSummary[];
   } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
   const [tint, setTint] = useState<string | null>(null);
   // The colour runs from the picture to the end of the page, so it needs the
   // height of the whole scrollable content rather than a fixed distance.
   const [contentHeight, setContentHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
+
+  // Folding a long list back up moves everything below the finger; scrolling by
+  // as much as the list lost keeps the page still under the eye. Read from a
+  // ref rather than state so scrolling does not re-render the page.
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollOffset = useRef(0);
 
   const detail = detailFor && detailFor.id === artistId ? detailFor.detail : null;
   const loading = !!artistId && detailFor?.id !== artistId && !error;
@@ -110,31 +159,284 @@ export default function ArtistPage() {
     );
   }, []);
 
+  const onShuffle = useCallback(
+    (list: TrackSummary[]) => {
+      if (!list.length) return;
+      const order = shuffled(list);
+      onSelectTrack(order[0], 0, order);
+    },
+    [onSelectTrack]
+  );
+
+  const queueAlbum = useCallback(async (list: TrackSummary[]) => {
+    try {
+      // One at a time: the queue's order is the album's order, and firing them
+      // off together would leave it to chance.
+      for (const track of list) await addToQueue(track);
+    } catch {
+      setError('Could not add that album to the queue');
+    }
+  }, []);
+
+  /** The row menu. Closed before anything happens, so nothing acts behind it. */
+  const trackActions: TrackAction[] = [
+    {
+      key: 'queue',
+      label: 'Add to queue',
+      icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
+      onPress: (song) => {
+        setActionsFor(null);
+        addToQueue(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+  ];
+
   // Both of these are the same picture on the CDN under different crops, so
   // either one, asked for uncropped, gives the whole frame.
-  const heroUri = uncroppedArtworkUrl(
-    (detail?.heroUrl ?? params.thumbnailUrl) || undefined,
-    FULL_ART_PX
-  );
+  const heroSource = (detail?.heroUrl ?? params.thumbnailUrl) || undefined;
+  const heroUri = uncroppedArtworkUrl(heroSource, FULL_ART_PX);
+  const albumCover = artworkUrl(openAlbum?.thumbnailUrl ?? params.thumbnailUrl, FULL_ART_PX);
+  // Read from a thumbnail of the same frame rather than the frame itself: the
+  // average is identical either way, and waiting on the big one was what left
+  // the picture sitting untinted for a second or two. An open album takes its
+  // colour from its own cover, since that is the picture on screen.
+  const tintUri = openAlbum
+    ? artworkUrl(openAlbum.thumbnailUrl ?? params.thumbnailUrl, TINT_SAMPLE_PX)
+    : uncroppedArtworkUrl(heroSource, TINT_SAMPLE_PX);
   useEffect(() => {
-    if (!heroUri) return;
+    if (!tintUri) return;
     let cancelled = false;
-    averageArtworkColor(heroUri).then((colour) => {
+    averageArtworkColor(tintUri).then((colour) => {
       if (!cancelled) setTint(colour);
     });
     return () => {
       cancelled = true;
     };
-  }, [heroUri]);
+  }, [tintUri]);
 
-  const shownTracks = openAlbum ? albumTracks : (detail?.tracks ?? null);
+  const topSongs = detail?.tracks ?? null;
+  const total = topSongs?.length ?? 0;
+  const collapsible = total - PREVIEW_ROWS >= MIN_HIDDEN;
+  // Play and shuffle still work on the whole list; only the rows are trimmed.
+  const visibleSongs = topSongs && collapsible && !expanded ? topSongs.slice(0, PREVIEW_ROWS) : topSongs;
   const latest = detail?.albums[0];
   const restOfAlbums = detail?.albums.slice(1) ?? [];
+  // Absent rather than empty on a backend that has not caught up with the
+  // field yet, so the section simply does not draw.
+  const similarArtists = detail?.similarArtists ?? [];
+
+  const foldUp = useCallback(() => {
+    setExpanded(false);
+    // The button sits at the end of the list, so folding it up from there would
+    // otherwise yank the page out from under the finger.
+    const lost = (total - PREVIEW_ROWS) * ROW_HEIGHT;
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, scrollOffset.current - lost),
+      animated: true,
+    });
+  }, [total]);
+
+  const albumHeader = openAlbum ? (
+    <>
+      <View style={styles.cover}>
+        <Image
+          source={{ uri: albumCover }}
+          contentFit="cover"
+          style={[styles.coverArt, { backgroundColor: theme.backgroundElement }]}
+        />
+      </View>
+
+      <ThemedText style={styles.albumName} numberOfLines={2}>
+        {openAlbum.title}
+      </ThemedText>
+      <ThemedText style={styles.albumCount} themeColor="textSecondary">
+        {albumTracks?.length === 1 ? '1 song' : `${albumTracks?.length ?? 0} songs`}
+      </ThemedText>
+      {openAlbum.subtitle ? (
+        <ThemedText type="small" themeColor="textSecondary" style={styles.stamp}>
+          {openAlbum.subtitle}
+        </ThemedText>
+      ) : null}
+
+      <View style={styles.albumActions}>
+        <Pressable
+          onPress={() => onShuffle(albumTracks ?? [])}
+          disabled={!albumTracks?.length}
+          accessibilityLabel="Shuffle"
+          style={({ pressed }) => [
+            styles.circle,
+            {
+              backgroundColor: theme.backgroundElement,
+              opacity: albumTracks?.length ? 1 : 0.4,
+            },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+            size={20}
+            tintColor={theme.text}
+            fallback={<ThemedText>⤨</ThemedText>}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            const list = albumTracks ?? [];
+            if (list.length) onSelectTrack(list[0], 0, list);
+          }}
+          disabled={!albumTracks?.length}
+          style={({ pressed }) => [
+            styles.albumPlay,
+            { backgroundColor: theme.text, opacity: albumTracks?.length ? 1 : 0.4 },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+            size={20}
+            tintColor={theme.background}
+            fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
+          />
+          <ThemedText style={[styles.playLabel, { color: theme.background }]}>Play</ThemedText>
+        </Pressable>
+
+        <Pressable
+          onPress={() => queueAlbum(albumTracks ?? [])}
+          disabled={!albumTracks?.length}
+          accessibilityLabel="Add this album to the queue"
+          style={({ pressed }) => [
+            styles.circle,
+            {
+              backgroundColor: theme.backgroundElement,
+              opacity: albumTracks?.length ? 1 : 0.4,
+            },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'text.append', android: 'queue_music', web: 'queue_music' }}
+            size={20}
+            tintColor={theme.text}
+            fallback={<ThemedText>≡</ThemedText>}
+          />
+        </Pressable>
+      </View>
+
+      {error ? (
+        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+          <ThemedText type="small" style={{ color: theme.danger }}>
+            {error}
+          </ThemedText>
+        </View>
+      ) : null}
+    </>
+  ) : null;
+
+  // An open album is its own screen, laid out like a playlist: the cover is
+  // the centrepiece and the songs run under it, rather than an artist's hero
+  // picture with a second list bolted beneath it.
+  if (openAlbum) {
+    return (
+      <ThemedView style={styles.container}>
+        <ColorTint tint={tint} />
+
+        <View style={[styles.page, { paddingTop: insets.top + Spacing.two }]}>
+          <View style={styles.topBar}>
+            <GlassSurface style={styles.glassCircle}>
+              <Pressable
+                onPress={() => setOpenAlbum(null)}
+                hitSlop={12}
+                accessibilityLabel="Back to artist"
+                style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                  size={18}
+                  tintColor={theme.text}
+                  fallback={<ThemedText>‹</ThemedText>}
+                />
+              </Pressable>
+            </GlassSurface>
+          </View>
+
+          {/* Plain rows: an album's running order is the album's, not ours, so
+              there is nothing here to drag. */}
+          <FlatList
+            data={albumTracks ?? []}
+            keyExtractor={(item) => item.videoId}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            ListHeaderComponent={albumHeader ?? undefined}
+            ListEmptyComponent={
+              albumLoading ? (
+                <ActivityIndicator color={theme.text} style={styles.loader} />
+              ) : (
+                <ThemedText themeColor="textSecondary" style={styles.empty}>
+                  No songs available
+                </ThemedText>
+              )
+            }
+            renderItem={({ item, index }) => (
+              <Pressable
+                onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                <ThemedText
+                  type="small"
+                  themeColor="textSecondary"
+                  style={styles.trackNumber}>
+                  {index + 1}
+                </ThemedText>
+                <View style={styles.rowText}>
+                  <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                    {item.title}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {item.artist}
+                  </ThemedText>
+                </View>
+                {formatDuration(item.durationSeconds) ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {formatDuration(item.durationSeconds)}
+                  </ThemedText>
+                ) : null}
+                <Pressable
+                  onPress={() => setActionsFor(item)}
+                  hitSlop={10}
+                  accessibilityLabel={`More options for ${item.title}`}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <SymbolView
+                    name={{
+                      ios: 'ellipsis',
+                      android: 'more_horiz',
+                      web: 'more_horiz',
+                    }}
+                    size={18}
+                    tintColor={theme.textSecondary}
+                    fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                  />
+                </Pressable>
+              </Pressable>
+            )}
+          />
+        </View>
+
+        <TrackActionsSheet
+          track={actionsFor}
+          actions={trackActions}
+          onClose={() => setActionsFor(null)}
+        />
+
+        <MiniPlayer hasTabBar={false} />
+      </ThemedView>
+    );
+  }
 
   return (
     <ThemedView style={styles.container}>
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
+        onScroll={(event) => {
+          scrollOffset.current = event.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
         <ArtworkHeader uri={heroUri} tint={tint} pageHeight={contentHeight} />
@@ -164,10 +466,10 @@ export default function ArtistPage() {
 
             <Pressable
               onPress={() => {
-                const list = shownTracks ?? [];
+                const list = topSongs ?? [];
                 if (list.length) onSelectTrack(list[0], 0, list);
               }}
-              disabled={!shownTracks?.length}
+              disabled={!topSongs?.length}
               accessibilityLabel="Play"
               style={({ pressed }) => [
                 styles.playButton,
@@ -187,13 +489,8 @@ export default function ArtistPage() {
             </Pressable>
 
             <Pressable
-              onPress={() => {
-                const list = shownTracks ?? [];
-                if (!list.length) return;
-                const shuffled = [...list].sort(() => Math.random() - 0.5);
-                onSelectTrack(shuffled[0], 0, shuffled);
-              }}
-              disabled={!shownTracks?.length}
+              onPress={() => onShuffle(topSongs ?? [])}
+              disabled={!topSongs?.length}
               accessibilityLabel="Shuffle"
               style={({ pressed }) => [
                 styles.sideButton,
@@ -219,7 +516,7 @@ export default function ArtistPage() {
 
           {loading ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
 
-          {latest && !openAlbum ? (
+          {latest ? (
             <GlassSurface style={styles.latestCard}>
               <Pressable
                 onPress={() => setOpenAlbum(latest)}
@@ -248,70 +545,91 @@ export default function ArtistPage() {
             </GlassSurface>
           ) : null}
 
-          {openAlbum ? (
-            <Pressable
-              onPress={() => setOpenAlbum(null)}
-              hitSlop={12}
-              accessibilityLabel="Back to artist"
-              style={({ pressed }) => [styles.backToArtist, pressed && styles.pressed]}>
-              <SymbolView
-                name={{
-                  ios: 'chevron.left',
-                  android: 'chevron_left',
-                  web: 'chevron_left',
-                }}
-                size={14}
-                tintColor={theme.accent}
-                fallback={<ThemedText style={{ color: theme.accent }}>‹</ThemedText>}
-              />
-              <ThemedText type="smallBold" style={{ color: theme.accent }}>
-                {artistName || 'Back'}
-              </ThemedText>
-            </Pressable>
-          ) : null}
-
-          {albumLoading ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
-
-          {shownTracks ? (
+          {topSongs ? (
             <>
-              <ThemedText style={styles.sectionTitle}>
-                {openAlbum ? openAlbum.title : 'Top Songs'}
-              </ThemedText>
-              {shownTracks.length === 0 ? (
+              <ThemedText style={styles.sectionTitle}>Top Songs</ThemedText>
+              {topSongs.length === 0 ? (
                 <ThemedText themeColor="textSecondary">No songs available</ThemedText>
               ) : (
-                shownTracks.map((item, index) => (
-                  <Pressable
-                    key={item.videoId}
-                    onPress={() => onSelectTrack(item, index, shownTracks)}
-                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                    <Image
-                      source={{
-                        uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
-                      }}
-                      contentFit="cover"
-                      style={styles.rowArt}
-                    />
-                    <View style={styles.rowText}>
-                      <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                        {item.title}
+                <>
+                  {/* Clipped and layout-animated: the added rows are already at
+                      full size, so the container's own growth is what reveals
+                      them, rather than the page jumping by five rows at once. */}
+                  <Animated.View
+                    layout={LinearTransition.duration(REVEAL_MS)}
+                    style={styles.trackList}>
+                    {visibleSongs!.map((item, index) => (
+                      <Animated.View
+                        key={item.videoId}
+                        entering={
+                          index < PREVIEW_ROWS
+                            ? undefined
+                            : FadeIn.duration(REVEAL_MS).delay(
+                                Math.min(index - PREVIEW_ROWS, STAGGER_LIMIT) * ROW_STAGGER_MS
+                              )
+                        }
+                        exiting={index < PREVIEW_ROWS ? undefined : FadeOut.duration(FOLD_MS)}>
+                        <Pressable
+                          onPress={() => onSelectTrack(item, index, topSongs)}
+                          style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                          <Image
+                            source={{
+                              uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
+                            }}
+                            contentFit="cover"
+                            style={styles.rowArt}
+                          />
+                          <View style={styles.rowText}>
+                            <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                              {item.title}
+                            </ThemedText>
+                            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                              {item.album ?? item.artist}
+                            </ThemedText>
+                          </View>
+                          {formatDuration(item.durationSeconds) ? (
+                            <ThemedText type="small" themeColor="textSecondary">
+                              {formatDuration(item.durationSeconds)}
+                            </ThemedText>
+                          ) : null}
+                        </Pressable>
+                      </Animated.View>
+                    ))}
+                  </Animated.View>
+
+                  {collapsible ? (
+                    <Pressable
+                      onPress={() => (expanded ? foldUp() : setExpanded(true))}
+                      style={({ pressed }) => [
+                        styles.showAll,
+                        { borderTopColor: theme.text + '1A' },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                        {expanded ? 'Show less' : `Show all ${total} songs`}
                       </ThemedText>
-                      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                        {item.album ?? item.artist}
-                      </ThemedText>
-                    </View>
-                    {formatDuration(item.durationSeconds) ? (
-                      <ThemedText type="small" themeColor="textSecondary">
-                        {formatDuration(item.durationSeconds)}
-                      </ThemedText>
-                    ) : null}
-                  </Pressable>
-                ))
+                      <SymbolView
+                        name={
+                          expanded
+                            ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
+                            : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }
+                        }
+                        size={12}
+                        tintColor={theme.accent}
+                        fallback={
+                          <ThemedText style={{ color: theme.accent }}>
+                            {expanded ? '^' : 'v'}
+                          </ThemedText>
+                        }
+                      />
+                    </Pressable>
+                  ) : null}
+                </>
               )}
             </>
           ) : null}
 
-          {!openAlbum && restOfAlbums.length > 0 ? (
+          {restOfAlbums.length > 0 ? (
             <>
               <ThemedText style={styles.sectionTitle}>Albums & singles</ThemedText>
               <ScrollView
@@ -335,6 +653,55 @@ export default function ArtistPage() {
                     </ThemedText>
                     {item.subtitle ? (
                       <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                        {item.subtitle}
+                      </ThemedText>
+                    ) : null}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </>
+          ) : null}
+
+          {similarArtists.length > 0 ? (
+            <>
+              <ThemedText style={styles.sectionTitle}>Similar artists</ThemedText>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.albumRow}>
+                {similarArtists.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    // Pushed rather than replaced: someone following a chain of
+                    // suggestions expects back to walk it in reverse.
+                    onPress={() =>
+                      router.push({
+                        pathname: '/artist/[id]',
+                        params: {
+                          id: item.id,
+                          name: item.name,
+                          thumbnailUrl: item.thumbnailUrl ?? '',
+                        },
+                      })
+                    }
+                    style={({ pressed }) => [styles.artistCard, pressed && styles.pressed]}>
+                    <Image
+                      source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                      contentFit="cover"
+                      style={[styles.artistArt, { backgroundColor: theme.backgroundElement }]}
+                    />
+                    <ThemedText
+                      type="small"
+                      numberOfLines={2}
+                      style={[styles.albumTitle, styles.artistName]}>
+                      {item.name}
+                    </ThemedText>
+                    {item.subtitle ? (
+                      <ThemedText
+                        type="small"
+                        themeColor="textSecondary"
+                        numberOfLines={1}
+                        style={styles.artistName}>
                         {item.subtitle}
                       </ThemedText>
                     ) : null}
@@ -395,6 +762,18 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  page: {
+    flex: 1,
+    paddingHorizontal: Spacing.three,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: MaxContentWidth,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: Spacing.three,
+  },
   body: {
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
@@ -428,6 +807,75 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cover: {
+    alignSelf: 'center',
+  },
+  coverArt: {
+    width: COVER,
+    height: COVER,
+    borderRadius: Spacing.two + 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
+  },
+  albumName: {
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '800',
+    textAlign: 'center',
+    paddingTop: Spacing.three,
+  },
+  albumCount: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  stamp: {
+    textAlign: 'center',
+    paddingTop: 2,
+  },
+  albumActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  albumPlay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+    borderRadius: 999,
+    minWidth: 180,
+    height: 52,
+  },
+  playLabel: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+  },
+  circle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glassCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  circleFill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   latestCard: {
     borderRadius: Spacing.three,
     overflow: 'hidden',
@@ -453,12 +901,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: '600',
   },
-  backToArtist: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    paddingBottom: Spacing.two,
-  },
   sectionTitle: {
     fontSize: 22,
     lineHeight: 28,
@@ -483,11 +925,44 @@ const styles = StyleSheet.create({
   albumTitle: {
     fontWeight: '600',
   },
+  artistCard: {
+    width: 132,
+    gap: 2,
+    alignItems: 'center',
+  },
+  // Round, the way every music app draws a person and every one of them draws
+  // a record square. It is the fastest way to tell the two shelves apart while
+  // scrolling past them.
+  artistArt: {
+    width: 116,
+    height: 116,
+    borderRadius: 58,
+    marginBottom: Spacing.one,
+  },
+  artistName: {
+    textAlign: 'center',
+  },
+  trackList: {
+    // So the rows waiting below the animating height stay out of sight.
+    overflow: 'hidden',
+  },
+  showAll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one + 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: Spacing.two,
+    paddingTop: Spacing.three,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
     paddingVertical: Spacing.two,
+  },
+  trackNumber: {
+    width: 24,
+    textAlign: 'center',
   },
   rowArt: {
     width: 52,
@@ -505,6 +980,10 @@ const styles = StyleSheet.create({
   },
   loader: {
     paddingVertical: Spacing.five,
+  },
+  empty: {
+    textAlign: 'center',
+    paddingTop: Spacing.six,
   },
   errorBanner: {
     borderRadius: Spacing.two,

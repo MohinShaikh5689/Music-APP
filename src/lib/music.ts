@@ -11,6 +11,7 @@ export {
   getYouTubePlaylist,
   getYouTubePlaylistTracks,
   getAlbumTracks,
+  getTrackArtist,
   resolveStream,
   fetchLyrics,
 } from './innertube/music';
