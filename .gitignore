@@ -11,6 +11,9 @@ expo-env.d.ts
 
 # Native
 .kotlin/
+# Gradle's own scratch space inside the local Expo modules.
+modules/*/android/.gradle/
+modules/*/android/build/
 *.orig.*
 *.jks
 *.p8
