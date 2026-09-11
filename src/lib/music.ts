@@ -11,6 +11,7 @@ export {
   getYouTubePlaylist,
   getYouTubePlaylistTracks,
   getAlbumTracks,
+  getRadioTracks,
   getTrackArtist,
   resolveStream,
   fetchLyrics,

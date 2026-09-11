@@ -364,6 +364,42 @@ export async function getAlbumTracks(
     });
 }
 
+/**
+ * The songs YouTube Music would play on from this one.
+ *
+ * Its own radio for the track, which is the same thing the site queues up when
+ * a song is played on its own. The first entry is almost always the song asked
+ * about, so it is dropped: this is asked for at the end of a queue, and the
+ * answer must not be the song that just finished.
+ *
+ * An empty list rather than a throw when there is nothing, because the caller
+ * is the end of a queue and "nothing follows" is an ordinary answer there.
+ */
+export async function getRadioTracks(videoId: string): Promise<TrackSummary[]> {
+  const yt = await getClient();
+  const panel = await yt.music.getUpNext(videoId, true);
+  const out: TrackSummary[] = [];
+  for (const node of panel?.contents ?? []) {
+    // Wrapped entries hide the real one a level down, and the automix preview
+    // is a placeholder for songs the server has not chosen yet.
+    const item: any = (node as any)?.primary ?? node;
+    const id = item?.video_id;
+    if (!id || id === videoId) continue;
+    if (out.some((track) => track.videoId === id)) continue;
+    const artists = item.artists ?? [];
+    out.push({
+      videoId: id,
+      title: item.title?.text ?? item.title ?? 'Unknown',
+      artist: artists.map((a: any) => a.name).join(', ') || item.author || 'Unknown artist',
+      artistId: artists.find((a: any) => a.channel_id)?.channel_id,
+      album: item.album?.name,
+      durationSeconds: item.duration?.seconds,
+      thumbnailUrl: largestThumbnail(item),
+    });
+  }
+  return out;
+}
+
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
   const yt = await getClient();
   const info = await yt.music.getInfo(videoId);
@@ -374,6 +410,19 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
   // wasn't the cause of ios_track_unplayable - but it's cheap insurance
   // against a video where that isn't true, so keeping it.
   const format = info.chooseFormat({ type: 'audio', quality: 'best', codec: 'mp4a' });
+  // The sample rate matters beyond fidelity. A downloaded song was reporting
+  // exactly twice its real length while the same song streamed reported it
+  // correctly, and the two differ only in who reads the duration: streaming
+  // computes it from the file's own segment index, where a local file is
+  // handed to AVFoundation to parse. An exact doubling is the signature of a
+  // half-rate core with SBR on top - HE-AAC - which a parser that misses the
+  // SBR extension reads as twice the running time. Logged so the next such
+  // report says which format it was rather than needing to be reasoned about.
+  console.log(
+    `Stream ${videoId}: itag=${format.itag} ${format.mime_type}` +
+      ` ${format.audio_sample_rate ?? '?'}Hz ${Math.round((format.bitrate ?? 0) / 1000)}kbps` +
+      ` ${Math.round(Number(format.approx_duration_ms) / 1000)}s`
+  );
   let url = await format.decipher(yt.session.player);
 
   // Without a proof-of-origin token YouTube's media servers serve roughly the

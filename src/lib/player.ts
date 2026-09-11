@@ -7,13 +7,14 @@ import TrackPlayer, {
   State,
 } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
-import { artworkUrl, FULL_ART_PX } from './artwork';
+import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from './artwork';
 import { notePlayed } from './history';
 import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
 import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downloads';
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
-import { resolveStream, type TrackSummary } from './music';
+import { getRadioTracks, resolveStream, type TrackSummary } from './music';
+import { NowPlayingWidget } from '../../modules/now-playing-widget';
 import { shuffled } from './shuffle';
 
 let setupPromise: Promise<void> | null = null;
@@ -122,6 +123,8 @@ export interface QueueSnapshot {
   sleepAt: number | null;
   /** Stop at the end of the song instead of at a time. */
   sleepAfterTrack: boolean;
+  /** Whether the queue refills itself from a station when it runs out. */
+  autoplay: boolean;
   /**
    * Where a restored session is waiting to pick up, in seconds, or 0 when
    * there is nothing pending. Nothing is loaded into the native player until
@@ -150,6 +153,31 @@ let repeatSetting: RepeatSetting = 'off';
  * played. Rebuilt whenever the queue itself changes.
  */
 const SHUFFLE_KEY = 'playback.shuffle';
+const RADIO_KEY = 'playback.radio';
+/**
+ * How many of the station's songs to take at a time.
+ *
+ * Enough that the queue does not have to be topped up every few minutes, few
+ * enough that the list someone opens still looks like a queue rather than an
+ * endless scroll they did not ask for.
+ */
+const RADIO_BATCH = 20;
+
+/**
+ * Whether the queue keeps going once it runs out.
+ *
+ * On by default. A player that falls silent at the end of a playlist is a
+ * player you have to come back to, and the whole point of leaving music on is
+ * not having to.
+ */
+let radioOn = true;
+/** The one fetch in flight, so the end of a queue cannot ask twice at once. */
+let extending: Promise<boolean> | null = null;
+/**
+ * Set once a station has nothing more to offer for this queue, so the end is
+ * not asked about again and again for a song the service has run dry on.
+ */
+let radioExhausted = false;
 let shuffleOn = false;
 let playOrder: number[] = [];
 
@@ -164,6 +192,20 @@ function rebuildPlayOrder(): void {
 }
 
 /** Where the playing track sits in the shuffled order, or -1. */
+/**
+ * Adds newly appended songs to the shuffled order.
+ *
+ * Appended rather than reshuffled: rebuilding the order would put songs
+ * already played back in the running, and a station's songs arriving is not a
+ * reason to hear the start of the playlist again.
+ */
+function extendPlayOrder(from: number): void {
+  if (!shuffleOn) return;
+  const added = [];
+  for (let index = from; index < queue.length; index += 1) added.push(index);
+  playOrder = [...playOrder, ...shuffled(added)];
+}
+
 function orderPosition(): number {
   return playOrder.indexOf(queueIndex);
 }
@@ -180,6 +222,7 @@ let queueSnapshot: QueueSnapshot = {
   shuffle: false,
   sleepAt: null,
   sleepAfterTrack: false,
+  autoplay: true,
   pendingPositionSec: 0,
 };
 
@@ -193,6 +236,7 @@ function publishQueue(): void {
     shuffleOn === queueSnapshot.shuffle &&
     sleepAt === queueSnapshot.sleepAt &&
     sleepAfterTrack === queueSnapshot.sleepAfterTrack &&
+    radioOn === queueSnapshot.autoplay &&
     pendingPositionSec === queueSnapshot.pendingPositionSec
   ) {
     return;
@@ -213,6 +257,7 @@ function publishQueue(): void {
     shuffle: shuffleOn,
     sleepAt,
     sleepAfterTrack,
+    autoplay: radioOn,
     pendingPositionSec,
   };
   queueListeners.forEach((listener) => listener());
@@ -296,6 +341,7 @@ function savePosition(positionSec: number): void {
 export function restorePlayback(): void {
   if (restored || queue.length) return;
   restored = true;
+  radioOn = localStore.get(RADIO_KEY) !== '0';
   const savedRepeat = localStore.get(REPEAT_KEY);
   if (savedRepeat === 'queue' || savedRepeat === 'one') repeatSetting = savedRepeat;
   shuffleOn = localStore.get(SHUFFLE_KEY) === 'on';
@@ -345,8 +391,55 @@ let lastRecoveryPosition = 0;
 let recovering: Promise<boolean> | null = null;
 const MAX_RECOVERY_ATTEMPTS = 3;
 
-export function notePlaybackProgress(positionSec: number): void {
+/**
+ * How far past its real length a track has to be reported before the player's
+ * own reading of it is treated as wrong rather than as a long song.
+ */
+const DURATION_DISBELIEF_RATIO = 1.5;
+/** A moment past the last of the audio, so nothing is clipped off the end. */
+const END_GRACE_SEC = 1;
+
+/**
+ * The length to believe about a track.
+ *
+ * AVFoundation reads a downloaded song as exactly twice its length - measured
+ * on three tracks, and on the same bytes that report correctly when streamed.
+ * The audio is plain AAC-LC at 44.1kHz and the playback clock runs at the
+ * right speed, so it is the container being parsed wrong rather than anything
+ * about the sound: a fragmented MP4 carries its total duration in the header
+ * and again across its fragments, and one of them is being counted twice.
+ *
+ * The song is the authority when the two disagree by more than a song ever
+ * could. Anything closer is the player's, which knows the file and is right
+ * about the odd track whose listed length is a few seconds out.
+ */
+export function trustedDuration(reportedSec: number, knownSec?: number): number {
+  if (!knownSec || knownSec <= 0) return reportedSec;
+  if (reportedSec <= 0) return knownSec;
+  return reportedSec > knownSec * DURATION_DISBELIEF_RATIO ? knownSec : reportedSec;
+}
+
+/** Set once per track, so the end is not called twice on the way out. */
+let endedEarly = false;
+
+export function notePlaybackProgress(positionSec: number, reportedDurationSec = 0): void {
   if (positionSec > 0) lastKnownPosition = positionSec;
+
+  // A track the player thinks is twice as long plays its audio and then sits
+  // in silence for the rest of the phantom half before moving on. Ending it
+  // where the audio ends is the whole of the fix that is visible: the clock
+  // itself is right, so the real last second arrives exactly when it should.
+  const known = currentTrack?.durationSeconds;
+  if (
+    !endedEarly &&
+    known &&
+    reportedDurationSec > known * DURATION_DISBELIEF_RATIO &&
+    positionSec >= known + END_GRACE_SEC
+  ) {
+    endedEarly = true;
+    console.log(`Ending ${currentTrack?.title} at its real length of ${known}s`);
+    advanceToNextTrack().catch((err) => console.warn('Could not advance at the real end', err));
+  }
   // Every few seconds rather than every tick: the service reports once a
   // second, and the resume point does not need that resolution.
   if (Math.abs(positionSec - lastSavedPosition) >= POSITION_SAVE_STEP_SEC) {
@@ -376,6 +469,42 @@ export function notePlaybackPosition(positionSec: number): void {
     pendingResume = { ...pendingResume, positionSec };
     publishQueue();
   }
+}
+
+/**
+ * Tells the home screen widget what is playing.
+ *
+ * Never awaited and never able to fail the thing that triggered it: a widget
+ * is a courtesy, and a song must not wait on one. The artwork is sent at list
+ * size rather than full - a widget draws it at most a couple of hundred points
+ * across, and the full frame is a third of a megabyte to fetch and store for
+ * no gain.
+ */
+function publishToWidget(track: TrackSummary | null, isPlaying: boolean): void {
+  if (!NowPlayingWidget) return;
+  try {
+    if (!track) {
+      NowPlayingWidget.clear();
+      return;
+    }
+    NowPlayingWidget.publish(
+      track.title,
+      track.artist,
+      artworkUrl(track.thumbnailUrl, THUMB_ART_PX) ?? null,
+      isPlaying
+    ).catch(() => {});
+  } catch {
+    // An older build without the module, or one built without the app group.
+  }
+}
+
+/**
+ * Called on every playback state change, so the widget follows along without
+ * the player having to remember to tell it at each of the dozen places that
+ * start or stop the music.
+ */
+export function syncWidget(isPlaying: boolean): void {
+  publishToWidget(currentTrack ?? queue[queueIndex] ?? null, isPlaying);
 }
 
 /** Moves playback, and remembers where to, for every seek in the app. */
@@ -572,7 +701,11 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
   recoveryAttempts = 0;
   // The queue or the position in it has moved, so the shuffled order that was
   // laid over the old one no longer describes anything.
-  if (options.queue) rebuildPlayOrder();
+  if (options.queue) {
+    rebuildPlayOrder();
+    // A queue chosen by hand is a fresh start for the station too.
+    radioExhausted = false;
+  }
   saveQueue();
   savePosition(startAtSec);
   // Neither is awaited and neither can fail: a record of what was played, and
@@ -598,6 +731,7 @@ async function loadAndPlay(
 ): Promise<void> {
   const { url, mimeType, local } = await resolvePlayableUrl(track);
   playingLocal = local;
+  endedEarly = false;
 
   // data: playlists are tens of KB of base64 - don't dump that into the UI.
   onDiagnostic?.(
@@ -620,6 +754,9 @@ async function loadAndPlay(
   // playing reads to SwiftAudioEx as an external pause and stops it.
   if (startAtSec > 1) await TrackPlayer.seekTo(startAtSec);
   await TrackPlayer.play();
+  // Straight away rather than waiting on the state event: the song and its
+  // cover are known now, and a widget a second behind the phone looks broken.
+  publishToWidget(track, true);
 }
 
 export { Event };
@@ -731,6 +868,63 @@ export function cycleRepeat(): void {
  * skipped past rather than started again - the loop is for when a track ends
  * on its own, and someone pressing next wants to move.
  */
+/**
+ * Fills the queue with the station YouTube Music would play on from here.
+ *
+ * Asked at the end rather than topped up in advance, because a queue someone
+ * is looking at should be the songs they chose until the moment it actually
+ * runs out. Songs already in the queue are dropped from the answer: a station
+ * seeded from a song tends to open with that song's neighbours, which on a
+ * playlist of one artist is most of the playlist.
+ */
+async function extendWithRadio(): Promise<boolean> {
+  if (!radioOn || radioExhausted) return false;
+  if (extending) return extending;
+  const seed = queue[queueIndex];
+  if (!seed) return false;
+
+  extending = (async () => {
+    const from = queue.length;
+    try {
+      const known = new Set(queue.map((track) => track.videoId));
+      const more = (await getRadioTracks(seed.videoId))
+        .filter((track) => !known.has(track.videoId))
+        .slice(0, RADIO_BATCH);
+      if (!more.length) {
+        radioExhausted = true;
+        console.log('The station had nothing new to add');
+        return false;
+      }
+      queue = [...queue, ...more];
+      extendPlayOrder(from);
+      saveQueue();
+      publishQueue();
+      console.log(`Station added ${more.length} song(s) after ${seed.title}`);
+      return true;
+    } catch (err) {
+      // Not fatal and not remembered: the next song's end asks again, and by
+      // then the connection may be back.
+      console.warn('Could not reach for a station', err);
+      return false;
+    } finally {
+      extending = null;
+    }
+  })();
+  return extending;
+}
+
+/** Whether the queue keeps itself going, for the menu that toggles it. */
+export function setAutoplayRadio(on: boolean): void {
+  radioOn = on;
+  radioExhausted = false;
+  localStore.set(RADIO_KEY, on ? '1' : '0');
+  publishQueue();
+}
+
+export function toggleAutoplayRadio(): void {
+  setAutoplayRadio(!radioOn);
+}
+
 export async function skipToNextTrack(): Promise<void> {
   if (queueIndex < 0 || !queue.length) return;
   if (shuffleOn) {
@@ -739,9 +933,15 @@ export async function skipToNextTrack(): Promise<void> {
       await playTrack(queue[next], { queue, index: next });
       return;
     }
-    // The end of the shuffled order. A loop gets a fresh shuffle rather than
-    // the same order over again, which is what makes it a loop worth having.
-    if (repeatSetting === 'off') return;
+    // The end of the shuffled order. Before looping, see whether the station
+    // has more - songs added there join the order rather than restarting it.
+    if (repeatSetting === 'off') {
+      if (await extendWithRadio()) {
+        const added = playOrder[orderPosition() + 1];
+        if (added != null) await playTrack(queue[added], { queue, index: added });
+      }
+      return;
+    }
     const first = shuffled(queue.map((_track, index) => index))[0] ?? 0;
     await playTrack(queue[first], { queue, index: first });
     return;
@@ -751,8 +951,14 @@ export async function skipToNextTrack(): Promise<void> {
     await playTrack(queue[next], { queue, index: next });
     return;
   }
-  // Off the end. Only a loop has anywhere left to go.
-  if (repeatSetting === 'off') return;
+  // Off the end. The station is asked before the loop, so a playlist left
+  // running opens out into more music rather than starting over.
+  if (repeatSetting === 'off') {
+    if (await extendWithRadio() && next < queue.length) {
+      await playTrack(queue[next], { queue, index: next });
+    }
+    return;
+  }
   await playTrack(queue[0], { queue, index: 0 });
 }
 
@@ -864,6 +1070,8 @@ export function removeFromQueue(index: number): void {
  * business but the listener who built them.
  */
 export async function stopAndForgetQueue(): Promise<void> {
+  // Nothing of the last account's listening left on the home screen.
+  publishToWidget(null, false);
   queue = [];
   queueIndex = -1;
   playOrder = [];
