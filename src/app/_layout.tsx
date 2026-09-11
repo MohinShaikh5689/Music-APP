@@ -4,6 +4,7 @@ import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AuthGate } from '@/components/auth-gate';
 import { AuthProvider } from '@/lib/auth';
 import { InnertubeBridge } from '@/lib/innertube/InnertubeBridge';
 
@@ -24,14 +25,19 @@ export default function RootLayout() {
         {/* Gestures below the navigator - dragging songs into order in a
             playlist - need this at the root to receive touches on Android. */}
         <GestureHandlerRootView style={styles.root}>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="(tabs)" />
+          {/* Inside the gesture root and the navigator's provider, so the sign
+              in form gets the same theming and safe areas as everything else,
+              and outside the navigator, so there is no route to reach past it. */}
+          <AuthGate>
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="(tabs)" />
             {/* Its own header would sit above the full-bleed hero image, so the
               artist page draws its own back button over the artwork. */}
-            <Stack.Screen name="artist/[id]" />
-            <Stack.Screen name="playlist/[id]" />
-            <Stack.Screen name="album/[id]" />
-          </Stack>
+              <Stack.Screen name="artist/[id]" />
+              <Stack.Screen name="playlist/[id]" />
+              <Stack.Screen name="album/[id]" />
+            </Stack>
+          </AuthGate>
           <AnimatedSplashOverlay />
           <InnertubeBridge />
         </GestureHandlerRootView>

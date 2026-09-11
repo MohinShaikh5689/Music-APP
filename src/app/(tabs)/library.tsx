@@ -9,14 +9,12 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AuthPanel } from '@/components/auth-panel';
 import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
@@ -99,26 +97,6 @@ export default function LibraryScreen() {
   // No "Library" heading here: signed out there is no library yet, and the
   // form's own headline is the page. Centred and scrollable so it sits properly
   // on a tall screen and still reaches its button on a short one.
-  if (!session) {
-    return (
-      <ThemedView style={styles.container}>
-        <KeyboardAvoidingView
-          style={styles.container}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-          <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-            <ScrollView
-              contentContainerStyle={styles.authContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}>
-              <AuthPanel />
-            </ScrollView>
-          </SafeAreaView>
-        </KeyboardAvoidingView>
-        <MiniPlayer />
-      </ThemedView>
-    );
-  }
-
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -348,11 +326,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
-  },
-  authContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingBottom: Spacing.six,
   },
   headerButtons: {
     flexDirection: 'row',
