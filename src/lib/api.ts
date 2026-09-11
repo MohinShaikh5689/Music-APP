@@ -11,6 +11,8 @@ export interface TrackSummary {
   videoId: string;
   title: string;
   artist: string;
+  /** Browse id of the first credited artist, for opening their page. */
+  artistId?: string;
   album?: string;
   durationSeconds?: number;
   thumbnailUrl?: string;
@@ -36,6 +38,8 @@ export interface ArtistDetail {
   description?: string;
   tracks: TrackSummary[];
   albums: AlbumSummary[];
+  /** YouTube Music's own "fans might also like" picks, in its order. */
+  similarArtists: ArtistSummary[];
 }
 
 export interface HomeItem {
@@ -111,6 +115,17 @@ export async function getYouTubePlaylist(
   return (await res.json()) as { name: string; imageUrl?: string; tracks: TrackSummary[] };
 }
 
+/**
+ * Not available on web: the backend exposes no endpoint for it, and the browser
+ * cannot reach YouTube Music directly. Callers treat a null as "no artist page
+ * to offer" and leave the name unlinked.
+ */
+export async function getTrackArtist(
+  _videoId: string
+): Promise<{ name: string; id: string } | null> {
+  return null;
+}
+
 export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
   return (await getYouTubePlaylist(playlistId)).tracks;
 }
@@ -128,5 +143,7 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 export async function fetchLyrics(
   query: LyricsQuery & { videoId: string }
 ): Promise<Lyrics | null> {
+  // LRCLIB alone here: NetEase sends no CORS headers, so a browser cannot
+  // reach it and the request would fail before it began.
   return fetchLrclibLyrics(query);
 }

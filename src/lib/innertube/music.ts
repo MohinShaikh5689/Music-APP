@@ -1,4 +1,4 @@
-import { fetchLrclibLyrics, type Lyrics, type LyricsQuery } from '../lyrics';
+import { fetchLrclibLyrics, fetchNeteaseLyrics, type Lyrics, type LyricsQuery } from '../lyrics';
 import { getClient } from './client';
 import { mintPoToken } from './po-token';
 
@@ -6,6 +6,8 @@ export interface TrackSummary {
   videoId: string;
   title: string;
   artist: string;
+  /** Browse id of the first credited artist, for opening their page. */
+  artistId?: string;
   album?: string;
   durationSeconds?: number;
   thumbnailUrl?: string;
@@ -32,6 +34,8 @@ export interface ArtistDetail {
   description?: string;
   tracks: TrackSummary[];
   albums: AlbumSummary[];
+  /** YouTube Music's own "fans might also like" picks, in its order. */
+  similarArtists: ArtistSummary[];
 }
 
 /** A card on the home page: an album or a playlist, both playable. */
@@ -72,12 +76,60 @@ function largestThumbnail(node: any): string | undefined {
   return [...list].sort((a, b) => (b?.width ?? 0) - (a?.width ?? 0))[0]?.url;
 }
 
+/** The page type YouTube Music marks an artist's browse endpoint with. */
+const ARTIST_PAGE = 'MUSIC_PAGE_TYPE_ARTIST';
+
+const runPageType = (run: any) =>
+  run?.endpoint?.payload?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig
+    ?.pageType;
+
+/**
+ * Who a song row credits, and the browse id of the artist page behind the name.
+ *
+ * `item.artists` is the obvious place to look, and search results and an
+ * artist's own shelves do fill it in. Playlist rows and album tracks leave it
+ * empty though: they spell their artists out only as runs in one of the row's
+ * flex columns, and it is those runs that carry the browse ids. Reading them is
+ * what makes the artist tappable for an imported playlist, and it is also where
+ * those rows' names come from - without it they read as "Unknown artist".
+ *
+ * That column holds the album and duration too, separated by bullets, so only
+ * the runs ahead of the first bullet are part of the credit.
+ */
+function artistCredits(item: any): { name?: string; id?: string } {
+  const parsed = (item?.artists ?? []).filter((a: any) => a?.name);
+  if (parsed.length) {
+    return {
+      name: parsed.map((a: { name: string }) => a.name).join(', '),
+      id: parsed.find((a: { channel_id?: string }) => a.channel_id)?.channel_id,
+    };
+  }
+
+  for (const column of item?.flex_columns ?? []) {
+    const runs: any[] = column?.title?.runs ?? [];
+    const bullet = runs.findIndex((run) => run?.text?.includes('\u2022'));
+    const credit = bullet < 0 ? runs : runs.slice(0, bullet);
+    const artist = credit.find((run) => runPageType(run) === ARTIST_PAGE);
+    if (!artist) continue;
+    // Joined verbatim rather than per name, so a pairing stays "A & B" instead
+    // of being rewritten as "A, B".
+    return {
+      name: credit.map((run) => run.text).join('').trim() || undefined,
+      id: artist.endpoint?.payload?.browseId,
+    };
+  }
+
+  return {};
+}
+
 /** Song search results and an artist's top songs are the same node shape. */
 function toTrackSummary(item: any): TrackSummary {
+  const credits = artistCredits(item);
   return {
     videoId: item.id!,
     title: item.title!,
-    artist: item.artists?.map((a: { name: string }) => a.name).join(', ') ?? 'Unknown artist',
+    artist: credits.name ?? 'Unknown artist',
+    artistId: credits.id,
     album: item.album?.name,
     durationSeconds: item.duration?.seconds,
     thumbnailUrl: largestThumbnail(item),
@@ -137,16 +189,37 @@ export async function getArtist(artistId: string): Promise<ArtistDetail> {
   }
 
   const albums: AlbumSummary[] = [];
+  const similarArtists: ArtistSummary[] = [];
+  const seenArtists = new Set<string>();
   for (const section of artist.sections ?? []) {
     if (section.type !== 'MusicCarouselShelf') continue;
     for (const item of (section as any).contents ?? []) {
-      if (item?.item_type !== 'album' || !item.id) continue;
-      albums.push({
+      if (!item?.id) continue;
+      if (item.item_type === 'album') {
+        albums.push({
+          id: item.id,
+          title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
+          subtitle: item.subtitle?.text,
+          // These nodes expose `thumbnail`, not `thumbnails`; reading the latter
+          // left every album cover blank.
+          thumbnailUrl: largestThumbnail(item),
+        });
+        continue;
+      }
+      // The related-artists shelf. Taken by the item's own type rather than by
+      // the shelf's title, which is localised and worded differently depending
+      // on whether the artist is a person, a group or a channel.
+      if (item.item_type !== 'artist') continue;
+      const name =
+        item.name ?? (typeof item.title === 'string' ? item.title : item.title?.text) ?? '';
+      // An artist can be both a feature and a suggestion, and a page that lists
+      // the same name twice looks broken.
+      if (!name || item.id === artistId || seenArtists.has(item.id)) continue;
+      seenArtists.add(item.id);
+      similarArtists.push({
         id: item.id,
-        title: typeof item.title === 'string' ? item.title : (item.title?.text ?? ''),
+        name,
         subtitle: item.subtitle?.text,
-        // These nodes expose `thumbnail`, not `thumbnails`; reading the latter
-        // left every album cover blank.
         thumbnailUrl: largestThumbnail(item),
       });
     }
@@ -158,6 +231,7 @@ export async function getArtist(artistId: string): Promise<ArtistDetail> {
     description: (artist.header as any)?.description?.text,
     tracks,
     albums,
+    similarArtists,
   };
 }
 
@@ -236,6 +310,30 @@ export async function getYouTubePlaylist(
   };
 }
 
+/**
+ * The artist behind a track, looked up from the track itself.
+ *
+ * For tracks whose row never carried a browse id: ones saved to a playlist
+ * before the id was being kept, and the few whose credits are plain text. The
+ * up-next panel is the source because it is the one place a bare video id leads
+ * to a properly credited row. The track's own metadata names its uploader
+ * instead, which is frequently a label rather than the artist, and sending
+ * someone to a label's page would be worse than not offering the link.
+ */
+export async function getTrackArtist(
+  videoId: string
+): Promise<{ name: string; id: string } | null> {
+  const yt = await getClient();
+  const info = await yt.music.getInfo(videoId);
+  const upNext = await info.getUpNext();
+  const rows: any[] = (upNext as any)?.contents ?? (upNext as any)?.items ?? [];
+  // Only the row for this exact track: the rest of the panel is what plays
+  // next, by other artists entirely.
+  const row = rows.find((item) => item?.video_id === videoId);
+  const credits = artistCredits(row);
+  return credits.id && credits.name ? { name: credits.name, id: credits.id } : null;
+}
+
 export async function getYouTubePlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
   return (await getYouTubePlaylist(playlistId)).tracks;
 }
@@ -254,15 +352,16 @@ export async function getAlbumTracks(
 
   return ((album as any).contents ?? [])
     .filter((item: any) => item?.id && item?.title)
-    .map((item: any) => ({
-      ...toTrackSummary(item),
-      artist:
-        item.artists?.map((a: { name: string }) => a.name).join(', ') ??
-        context.artist ??
-        'Unknown artist',
-      album: album.header?.title?.text,
-      thumbnailUrl: largestThumbnail(item) ?? cover,
-    }));
+    .map((item: any) => {
+      const track = toTrackSummary(item);
+      return {
+        ...track,
+        // The album's artist only where the row credits nobody itself.
+        artist: track.artistId ? track.artist : (context.artist ?? track.artist),
+        album: album.header?.title?.text,
+        thumbnailUrl: largestThumbnail(item) ?? cover,
+      };
+    });
 }
 
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
@@ -306,8 +405,19 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 export async function fetchLyrics(
   query: LyricsQuery & { videoId: string }
 ): Promise<Lyrics | null> {
-  const synced = await fetchLrclibLyrics(query);
-  if (synced) return synced;
+  // LRCLIB first: it matches on album and duration, which is a firmer guard
+  // against landing on a cover or a remix than a search result is.
+  const lrclib = await fetchLrclibLyrics(query);
+  if (lrclib?.lines) return lrclib;
+
+  // Reached both when LRCLIB knows nothing and when it has the words but no
+  // timings, because timings are the difference between lyrics you can follow
+  // and a wall of text. Measured on ten tracks LRCLIB had nine of them synced
+  // and one plain, and NetEase had that one synced.
+  const netease = await fetchNeteaseLyrics(query);
+  if (netease?.lines) return netease;
+  if (lrclib) return lrclib;
+  if (netease) return netease;
 
   const yt = await getClient();
   try {
