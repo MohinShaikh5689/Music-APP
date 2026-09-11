@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -33,6 +33,7 @@ import {
 
 import { ArtworkBackdrop } from '@/components/artwork-backdrop';
 import { DraggableTrackList } from '@/components/draggable-track-list';
+import { LyricCardSheet, type LyricCardRequest } from '@/components/lyric-card-sheet';
 import { Slider } from '@/components/slider';
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ThemedText } from '@/components/themed-text';
@@ -41,6 +42,7 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
+import { tapFeedback } from '@/lib/haptics';
 import { activeLineIndex } from '@/lib/lyrics';
 import { fetchLyrics, getTrackArtist, type Lyrics, type TrackSummary } from '@/lib/music';
 import { SleepTimerSheet } from '@/components/sleep-timer-sheet';
@@ -48,6 +50,8 @@ import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-
 import { useAuth } from '@/lib/auth';
 import { getLikedSnapshot, subscribeToLikes, toggleLike } from '@/lib/likes';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
+import { useDownloads } from '@/hooks/use-downloads';
+import { countIsrcCandidates, tryNextIsrcCandidate } from '@/lib/isrc';
 import {
   cycleRepeat,
   getQueueSnapshot,
@@ -59,6 +63,8 @@ import {
   skipToPreviousTrack,
   subscribeToQueue,
   togglePlayback,
+  toggleAutoplayRadio,
+  trustedDuration,
   toggleShuffle,
 } from '@/lib/player';
 import {
@@ -98,6 +104,11 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   const theme = useTheme();
   const track = useActiveTrack();
   const progress = useProgress(250);
+  const downloads = useDownloads();
+  /** The line someone held down, waiting to be turned into a picture. */
+  const [lyricCard, setLyricCard] = useState<LyricCardRequest | null>(null);
+  // Rebuilt only when what is on disk changes, not on every progress tick.
+  const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
@@ -161,7 +172,10 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   // and the position it was left at instead, so the scrubber comes back where
   // the last session ended rather than pinned to the start.
   const loaded = progress.duration > 0;
-  const duration = loaded ? progress.duration : (trackDuration ?? 0);
+  // Not simply the player's reading: a downloaded song is reported at twice
+  // its length, which put the wrong figure on the clock and left the scrubber
+  // at half way when the song ended.
+  const duration = loaded ? trustedDuration(progress.duration, trackDuration) : (trackDuration ?? 0);
   const position = loaded ? progress.position : queue.pendingPositionSec;
   const buffered = loaded ? progress.buffered : 0;
 
@@ -364,6 +378,19 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
 
   const playerActions: TrackAction[] = [
     {
+      key: 'autoplay',
+      label: queue.autoplay ? 'Autoplay is on' : 'Keep playing when the queue ends',
+      icon: {
+        ios: queue.autoplay ? 'infinity' : 'infinity',
+        android: 'all_inclusive',
+        web: 'all_inclusive',
+      },
+      onPress: () => {
+        toggleAutoplayRadio();
+        setMenuOpen(false);
+      },
+    },
+    {
       key: 'shuffle',
       label: queue.shuffle ? 'Turn shuffle off' : 'Shuffle the queue',
       icon: { ios: 'shuffle', android: 'shuffle', web: 'shuffle' },
@@ -398,6 +425,25 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
             onPress: () => {
               setMenuOpen(false);
               if (haptics === 'off') Linking.openSettings().catch(() => {});
+            },
+          } as TrackAction,
+        ]
+      : []),
+    // The last resort for a song that stays silent. A recording can carry a
+    // dozen codes across its releases and only one of them is the one Apple
+    // attached haptics to; iOS will not say which, so this steps through them
+    // and the phone answers. Offered only when there is somewhere to step to.
+    // Only while the menu is up: this screen re-renders on every position
+    // tick, and the count is a read off the disk.
+    ...(menuOpen && haptics === 'ready' && countIsrcCandidates() > 1
+      ? [
+          {
+            key: 'next-isrc',
+            label: 'No buzz? Try another code',
+            icon: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
+            onPress: () => {
+              setMenuOpen(false);
+              tryNextIsrcCandidate();
             },
           } as TrackAction,
         ]
@@ -531,6 +577,21 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                                 lineOffsets.current[index] = event.nativeEvent.layout.y;
                               }}
                               onPress={() => seekTo(line.timeSec).catch(() => {})}
+                              // Held rather than tapped: a tap on a lyric
+                              // already means "play from here", and that is
+                              // the more common of the two by far.
+                              onLongPress={() => {
+                                if (!line.text) return;
+                                tapFeedback();
+                                setLyricCard({
+                                  line: line.text,
+                                  romaji: showRomaji ? line.romaji : undefined,
+                                  title: title ?? 'Unknown',
+                                  artist: artist ?? 'Unknown artist',
+                                  artworkUrl: artworkSource,
+                                  tint: null,
+                                });
+                              }}
                               style={[
                                 styles.lyricsRow,
                                 index === activeLine ? styles.lyricsLineActive : styles.lyricsLineIdle,
@@ -563,6 +624,9 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                       <DraggableTrackList
                         tracks={queue.tracks}
                         currentIndex={queue.index}
+                        downloadedIds={downloadedIds}
+                        downloadingId={downloads.active?.videoId}
+                        downloadProgress={downloads.progress}
                         initialIndex={queue.index}
                         onPlay={(index) => playQueueIndex(index).catch(() => {})}
                         // Not offered on the song playing: there is nothing
@@ -923,6 +987,8 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
               )}
             </SafeAreaView>
           </Animated.View>
+
+          <LyricCardSheet request={lyricCard} onClose={() => setLyricCard(null)} />
 
           {/* The same panel the song rows use, so a menu is a menu wherever it
               is opened from. What is in it differs: these apply to playback
