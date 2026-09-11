@@ -1,6 +1,14 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useState, type ReactElement } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -16,6 +24,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { ProgressRing } from '@/components/progress-ring';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -44,6 +53,12 @@ interface DraggableTrackListProps {
   onShowActions?: (track: TrackSummary, index: number) => void;
   /** The row that is playing, marked as such. -1 or absent for none. */
   currentIndex?: number;
+  /** Songs already on the phone, marked so offline listening is visible at a glance. */
+  downloadedIds?: ReadonlySet<string>;
+  /** The song being fetched right now, if it is in this list. */
+  downloadingId?: string | null;
+  /** How far that one has got, 0 to 1. */
+  downloadProgress?: number;
   /**
    * The row to open the list at, so a long queue arrives with the song that is
    * playing under the eye rather than somewhere below a screenful of songs
@@ -81,6 +96,9 @@ export function DraggableTrackList({
   onPlay,
   onShowActions,
   currentIndex = -1,
+  downloadedIds,
+  downloadingId,
+  downloadProgress = 0,
   initialIndex,
   onReorder,
   ListHeaderComponent,
@@ -124,6 +142,23 @@ export function DraggableTrackList({
   // Mirrored into React state only to stop the list scrolling mid-drag.
   const [dragging, setDragging] = useState(false);
   const count = tracks.length;
+  /**
+   * The same number on the UI thread, so the gestures need not close over it.
+   * A gesture that captured the count had to be rebuilt whenever the list
+   * changed, and rebuilding one per row on every render is what made a long
+   * playlist scroll badly.
+   */
+  const countValue = useSharedValue(count);
+  countValue.set(count);
+  /**
+   * Likewise the songs themselves, so committing a move reads the latest list
+   * without the commit itself having to change when the list does - which
+   * would take every gesture with it.
+   */
+  const tracksRef = useRef(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
 
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollOffset.set(event.contentOffset.y);
@@ -136,15 +171,18 @@ export function DraggableTrackList({
    * this is just counting. Called from the gesture and from the auto-scroll,
    * because the row moves through the list under either of them.
    */
-  const noteSlot = () => {
+  const noteSlot = useCallback(() => {
     'worklet';
     const from = fromIndex.get();
     if (from < 0) return;
-    const over = Math.min(count - 1, Math.max(0, from + Math.round(carried.get() / ROW_HEIGHT)));
+    const over = Math.min(
+      countValue.get() - 1,
+      Math.max(0, from + Math.round(carried.get() / ROW_HEIGHT))
+    );
     if (over === slot.get()) return;
     slot.set(over);
     runOnJS(selectionFeedback)();
-  };
+  }, [fromIndex, carried, slot, countValue]);
 
   const autoScroll = useFrameCallback(() => {
     if (fromIndex.get() < 0) return;
@@ -189,46 +227,94 @@ export function DraggableTrackList({
 
   const commit = useCallback(
     (from: number, to: number) => {
-      if (from === to || from < 0) return;
-      const next = [...tracks];
+      const current = tracksRef.current;
+      if (from === to || from < 0 || from >= current.length) return;
+      const next = [...current];
       next.splice(to, 0, next.splice(from, 1)[0]);
       onReorder(next, from, to);
     },
-    [tracks, onReorder]
+    [onReorder]
   );
 
-  // Built here rather than in the row: these write to the drag, and a value
-  // handed to a component as a prop is not that component's to modify.
-  const gestureFor = (index: number) =>
-    Gesture.Pan()
-      .activateAfterLongPress(HOLD_MS)
-      .onStart((event) => {
-        fromIndex.set(index);
-        dragY.set(0);
-        carried.set(0);
-        scrollAtStart.set(scrollOffset.get());
-        slot.set(index);
-        fingerY.set(event.absoluteY);
-        runOnJS(setDragActive)(true);
-      })
-      .onUpdate((event) => {
-        dragY.set(event.translationY);
-        carried.set(event.translationY + scrollOffset.get() - scrollAtStart.get());
-        fingerY.set(event.absoluteY);
-        noteSlot();
-      })
-      .onEnd(() => {
-        const moved = Math.round(carried.get() / ROW_HEIGHT);
-        const to = Math.min(tracks.length - 1, Math.max(0, index + moved));
-        runOnJS(commit)(index, to);
-      })
-      .onFinalize(() => {
-        fromIndex.set(-1);
-        dragY.set(0);
-        carried.set(0);
-        slot.set(-1);
-        runOnJS(setDragActive)(false);
-      });
+  /**
+   * Everything a row needs to run its own drag, in one object that only
+   * changes when it has to.
+   *
+   * The gestures used to be built here, one per row per render. A gesture is
+   * not free to make, and handing a new one to a detector every time makes it
+   * tear down and re-attach the native handler - for every visible row, on
+   * every frame that anything on the screen changed, a download ticking over
+   * included. That was most of the scrolling cost. Each row now builds its own
+   * once and keeps it, which it can only do if what it builds from holds
+   * still, which is what this is for.
+   */
+  const drag = useMemo(
+    () => ({
+      fromIndex,
+      dragY,
+      carried,
+      scrollAtStart,
+      scrollOffset,
+      slot,
+      fingerY,
+      countValue,
+      noteSlot,
+      setDragActive,
+      commit,
+    }),
+    [
+      fromIndex,
+      dragY,
+      carried,
+      scrollAtStart,
+      scrollOffset,
+      slot,
+      fingerY,
+      countValue,
+      noteSlot,
+      setDragActive,
+      commit,
+    ]
+  );
+
+  const renderRow = useCallback(
+    ({ item, index }: { item: TrackSummary; index: number }) => {
+      // Worked out here rather than in the row so that what the row receives
+      // is a word and a number. A row handed the whole download store would
+      // re-render on every tick of every other song's progress.
+      const download: DownloadMark =
+        item.videoId === downloadingId
+          ? 'fetching'
+          : downloadedIds?.has(item.videoId)
+            ? 'saved'
+            : 'none';
+      return (
+        <Row
+          track={item}
+          index={index}
+          count={count}
+          drag={drag}
+          onPlay={onPlay}
+          onShowActions={onShowActions}
+          isCurrent={index === currentIndex}
+          download={download}
+          downloadProgress={download === 'fetching' ? downloadProgress : 0}
+          theme={theme}
+        />
+      );
+    },
+    [
+      count,
+      drag,
+      onPlay,
+      onShowActions,
+      currentIndex,
+      downloadedIds,
+      downloadingId,
+      downloadProgress,
+      theme,
+    ]
+  );
 
   return (
     <Animated.FlatList
@@ -254,50 +340,107 @@ export function DraggableTrackList({
         offset: ROW_HEIGHT * index,
         index,
       })}
-      renderItem={({ item, index }) => (
-        <Row
-          track={item}
-          index={index}
-          count={tracks.length}
-          gesture={gestureFor(index)}
-          fromIndex={fromIndex}
-          carried={carried}
-          onPlay={onPlay}
-          onShowActions={onShowActions}
-          isCurrent={index === currentIndex}
-          theme={theme}
-        />
-      )}
+      renderItem={renderRow}
+      // With every row the same height the list knows exactly where it is, so
+      // it can keep far less of the rest mounted. Deliberately without
+      // removeClippedSubviews: a carried row travels well outside its own cell,
+      // which is exactly what that setting clips away.
+      initialNumToRender={12}
+      maxToRenderPerBatch={8}
+      windowSize={7}
     />
   );
 }
+
+/** The shared state of a drag, owned by the list and written by whichever row is carried. */
+interface DragContext {
+  fromIndex: SharedValue<number>;
+  dragY: SharedValue<number>;
+  carried: SharedValue<number>;
+  scrollAtStart: SharedValue<number>;
+  scrollOffset: SharedValue<number>;
+  slot: SharedValue<number>;
+  fingerY: SharedValue<number>;
+  countValue: SharedValue<number>;
+  noteSlot: () => void;
+  setDragActive: (active: boolean) => void;
+  commit: (from: number, to: number) => void;
+}
+
+/** What one song's download looks like: nothing, arriving, or here. */
+export type DownloadMark = 'none' | 'fetching' | 'saved';
 
 interface RowProps {
   track: TrackSummary;
   index: number;
   count: number;
-  gesture: ReturnType<typeof Gesture.Pan>;
-  /** Read only here; the gesture that writes to them lives in the parent. */
-  fromIndex: SharedValue<number>;
-  carried: SharedValue<number>;
+  drag: DragContext;
   onPlay: (index: number) => void;
   onShowActions?: (track: TrackSummary, index: number) => void;
   isCurrent: boolean;
+  download: DownloadMark;
+  downloadProgress: number;
   theme: ReturnType<typeof useTheme>;
 }
 
-function Row({
+/**
+ * One song.
+ *
+ * Memoised, and that is the whole reason the list scrolls: every row's
+ * animated style subscribes to the drag's shared values, so a row that
+ * re-renders rebuilds that subscription, and without this every row on screen
+ * did so whenever anything above the list changed - a download ticking over,
+ * a second of playback. VirtualizedList says as much in its own words when it
+ * happens: a large list that is slow to update.
+ */
+const Row = memo(function Row({
   track,
   index,
   count,
-  gesture,
-  fromIndex,
-  carried,
+  drag,
   onPlay,
   onShowActions,
   isCurrent,
+  download,
+  downloadProgress,
   theme,
 }: RowProps) {
+  const { fromIndex, carried } = drag;
+
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(HOLD_MS)
+        .onStart((event) => {
+          drag.fromIndex.set(index);
+          drag.dragY.set(0);
+          drag.carried.set(0);
+          drag.scrollAtStart.set(drag.scrollOffset.get());
+          drag.slot.set(index);
+          drag.fingerY.set(event.absoluteY);
+          runOnJS(drag.setDragActive)(true);
+        })
+        .onUpdate((event) => {
+          drag.dragY.set(event.translationY);
+          drag.carried.set(event.translationY + drag.scrollOffset.get() - drag.scrollAtStart.get());
+          drag.fingerY.set(event.absoluteY);
+          drag.noteSlot();
+        })
+        .onEnd(() => {
+          const moved = Math.round(drag.carried.get() / ROW_HEIGHT);
+          const to = Math.min(drag.countValue.get() - 1, Math.max(0, index + moved));
+          runOnJS(drag.commit)(index, to);
+        })
+        .onFinalize(() => {
+          drag.fromIndex.set(-1);
+          drag.dragY.set(0);
+          drag.carried.set(0);
+          drag.slot.set(-1);
+          runOnJS(drag.setDragActive)(false);
+        }),
+    [drag, index]
+  );
+
   const style = useAnimatedStyle(() => {
     if (fromIndex.value < 0) return { transform: [{ translateY: 0 }], zIndex: 0, opacity: 1 };
 
@@ -334,12 +477,37 @@ function Row({
             style={[styles.art, { backgroundColor: theme.backgroundElement }]}
           />
           <View style={styles.text}>
-            <ThemedText
-              numberOfLines={1}
-              style={styles.title}
-              themeColor={isCurrent ? 'accent' : 'text'}>
-              {track.title}
-            </ThemedText>
+            {/* In front of the name rather than off at the end of the row:
+                whether a song will play with no signal belongs with the song,
+                and the end of the row already carries its length. */}
+            <View style={styles.titleLine}>
+              {download === 'fetching' ? (
+                <ProgressRing
+                  fraction={downloadProgress}
+                  size={13}
+                  thickness={1.5}
+                  colour={theme.accent}
+                  trackColour={theme.accent + '33'}
+                />
+              ) : download === 'saved' ? (
+                <SymbolView
+                  name={{
+                    ios: 'arrow.down.circle.fill',
+                    android: 'download_done',
+                    web: 'download_done',
+                  }}
+                  size={13}
+                  tintColor={theme.accent}
+                  fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
+                />
+              ) : null}
+              <ThemedText
+                numberOfLines={1}
+                style={styles.title}
+                themeColor={isCurrent ? 'accent' : 'text'}>
+                {track.title}
+              </ThemedText>
+            </View>
             <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
               {track.artist}
             </ThemedText>
@@ -389,7 +557,7 @@ function Row({
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
   list: {
@@ -410,7 +578,14 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 1,
   },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
   title: {
+    // Shrinks rather than pushing the mark off the row on a long title.
+    flexShrink: 1,
     fontSize: 16,
     lineHeight: 21,
     fontWeight: '500',

@@ -13,10 +13,12 @@ export interface DownloadsSnapshot {
   playlists: Readonly<Record<string, readonly string[]>>;
   pending: readonly string[];
   progress: number;
+  active: { videoId: string; title: string } | null;
   failed: Readonly<Record<string, string>>;
 }
 
 export interface PlaylistDownloadState {
+  activeTitle: string | null;
   wanted: boolean;
   have: number;
   total: number;
@@ -30,6 +32,7 @@ const EMPTY: DownloadsSnapshot = {
   playlists: {},
   pending: [],
   progress: 0,
+  active: null,
   failed: {},
 };
 
@@ -74,5 +77,13 @@ export function playlistDownloadState(
   _playlistId: string,
   tracks: readonly TrackSummary[]
 ): PlaylistDownloadState {
-  return { wanted: false, have: 0, total: tracks.length, working: false, fraction: 0, failed: 0 };
+  return {
+    activeTitle: null,
+    wanted: false,
+    have: 0,
+    total: tracks.length,
+    working: false,
+    fraction: 0,
+    failed: 0,
+  };
 }

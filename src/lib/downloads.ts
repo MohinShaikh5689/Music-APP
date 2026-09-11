@@ -45,7 +45,15 @@ interface SavedTrack {
 }
 
 interface StoredIndex {
-  /** What is on disk. */
+  /**
+   * What is on disk.
+   *
+   * Replaced rather than edited on every change, along with the playlists
+   * below. Both are handed straight to the screens, which decide what to
+   * redraw by whether the object is the same one as last time - and an object
+   * edited in place is always the same one, so a song finishing its download
+   * would never have reached the list it was downloaded for.
+   */
   saved: Record<string, SavedTrack>;
   /**
    * Every song asked for, whether or not it arrived.
@@ -70,6 +78,8 @@ export interface DownloadsSnapshot {
   pending: readonly string[];
   /** How far the song at the head of the queue has got, 0 to 1. */
   progress: number;
+  /** The song being fetched right now, so a screen can name it. */
+  active: { videoId: string; title: string } | null;
   /** What went wrong, for the songs that did not make it. */
   failed: Readonly<Record<string, string>>;
 }
@@ -128,11 +138,15 @@ function read(): StoredIndex {
 
 function publish(): void {
   const current = read();
+  const activeId = pending[0];
   snapshot = {
     tracks: current.saved,
     playlists: current.playlists,
     pending: [...pending],
     progress,
+    active: activeId
+      ? { videoId: activeId, title: current.wanted[activeId]?.title ?? 'a song' }
+      : null,
     failed,
   };
   listeners.forEach((listener) => listener());
@@ -200,7 +214,8 @@ export function noteLocalPlaybackFailed(videoId: string): void {
 function forget(videoId: string): void {
   const current = read();
   if (!current.saved[videoId]) return;
-  delete current.saved[videoId];
+  const { [videoId]: _gone, ...rest } = current.saved;
+  current.saved = rest;
   write();
 }
 
@@ -224,12 +239,16 @@ function removeFiles(videoId: string): void {
 function collect(): void {
   const current = read();
   let changed = false;
-  for (const videoId of Object.keys(current.wanted)) {
-    if (isWanted(videoId)) continue;
-    removeFiles(videoId);
-    delete current.wanted[videoId];
-    delete current.saved[videoId];
-    delete failed[videoId];
+  const unwanted = Object.keys(current.wanted).filter((videoId) => !isWanted(videoId));
+  if (unwanted.length) {
+    const saved = { ...current.saved };
+    for (const videoId of unwanted) {
+      removeFiles(videoId);
+      delete current.wanted[videoId];
+      delete saved[videoId];
+      delete failed[videoId];
+    }
+    current.saved = saved;
     changed = true;
   }
   // Anything queued for a playlist that has since been given up on.
@@ -251,14 +270,23 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   const destination = audioFile(track.videoId);
   if (destination.exists) destination.delete();
 
+  // Worked out before the download rather than after it, because it is also
+  // the fallback denominator for the progress: a response with no length on
+  // it would otherwise leave the ring sitting at nothing for the whole song,
+  // which reads as a download that has died.
+  const expected = expectedBytes(track, stream);
+
   let lastProgressAt = 0;
   const task = File.createDownloadTask(stream.url, destination, {
     onProgress: ({ bytesWritten, totalBytes }) => {
-      if (!totalBytes) return;
+      const total = totalBytes || expected;
+      if (!total) return;
       const now = Date.now();
-      if (now - lastProgressAt < PROGRESS_INTERVAL_MS && bytesWritten < totalBytes) return;
+      if (now - lastProgressAt < PROGRESS_INTERVAL_MS && bytesWritten < total) return;
       lastProgressAt = now;
-      progress = Math.min(1, bytesWritten / totalBytes);
+      // Capped just short of full on a guessed total, so it never sits at a
+      // finished-looking ring while bytes are still arriving.
+      progress = Math.min(totalBytes ? 1 : 0.99, bytesWritten / total);
       publish();
     },
   });
@@ -270,13 +298,17 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   }
 
   const bytes = destination.size ?? 0;
-  // Either figure can be missing or arrive as a string, in which case the
-  // size check is simply skipped rather than guessed at.
-  const fromStream = Number(stream.approxDurationMs) / 1000;
-  const durationSec = Number.isFinite(fromStream) && fromStream > 0
-    ? fromStream
-    : (track.durationSeconds ?? 0);
-  const expected = durationSec && stream.bitrate ? (stream.bitrate / 8) * durationSec : 0;
+  const durationSec = knownDuration(track, stream);
+  // Both halves of the duration question in one line. A file about the size
+  // the bitrate predicts, playing back at twice its length, is something
+  // AVFoundation is doing to a perfectly good file. A file twice the size is
+  // one where the stream arrived twice, and that is ours to fix.
+  console.log(
+    `Saved ${track.title}: ${Math.round(bytes / 1024)}KB` +
+      `${expected ? ` of about ${Math.round(expected / 1024)}KB (${(bytes / expected).toFixed(2)}x)` : ''}` +
+      `, ${durationSec ? Math.round(durationSec) : '?'}s ${stream.mimeType}`
+  );
+
   if (!bytes || (expected && bytes < expected * MIN_SIZE_RATIO)) {
     destination.delete();
     throw new Error(
@@ -301,8 +333,25 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
     }
   }
 
-  read().saved[track.videoId] = { bytes, at: Date.now(), art };
+  const current = read();
+  current.saved = { ...current.saved, [track.videoId]: { bytes, at: Date.now(), art } };
   write();
+}
+
+/**
+ * Roughly how big the file should be, from the bitrate and the running time.
+ * Zero when either is unknown, which every caller reads as "cannot tell".
+ */
+function expectedBytes(track: TrackSummary, stream: { bitrate?: number; approxDurationMs?: number }): number {
+  const durationSec = knownDuration(track, stream);
+  return durationSec && stream.bitrate ? (stream.bitrate / 8) * durationSec : 0;
+}
+
+/** Either figure can be missing or arrive as a string; zero means unknown. */
+function knownDuration(track: TrackSummary, stream: { approxDurationMs?: number }): number {
+  const fromStream = Number(stream.approxDurationMs) / 1000;
+  if (Number.isFinite(fromStream) && fromStream > 0) return fromStream;
+  return track.durationSeconds ?? 0;
 }
 
 async function drain(): Promise<void> {
@@ -361,7 +410,8 @@ function enqueue(tracks: TrackSummary[]): void {
  * the point of the whole feature is that it works with nothing to ask.
  */
 export function downloadPlaylist(playlistId: string, tracks: TrackSummary[]): void {
-  read().playlists[playlistId] = tracks.map((track) => track.videoId);
+  const current = read();
+  current.playlists = { ...current.playlists, [playlistId]: tracks.map((t) => t.videoId) };
   // Anything of this playlist's that failed before is worth trying again:
   // asking a second time is the one signal that the user still wants it.
   failed = { ...failed };
@@ -390,7 +440,9 @@ export function resumeDownloads(): void {
 
 /** Gives up on a playlist, and deletes any song no other playlist wants. */
 export function removePlaylistDownload(playlistId: string): void {
-  delete read().playlists[playlistId];
+  const current = read();
+  const { [playlistId]: _gone, ...rest } = current.playlists;
+  current.playlists = rest;
   if (activeTask && pending[0] && !isWanted(pending[0])) {
     activeTask.cancel();
   }
@@ -407,10 +459,9 @@ export function downloadTrack(track: TrackSummary): void {
 export function removeTrackDownload(videoId: string): void {
   const current = read();
   current.singles = current.singles.filter((id) => id !== videoId);
-  for (const ids of Object.values(current.playlists)) {
-    const at = ids.indexOf(videoId);
-    if (at >= 0) ids.splice(at, 1);
-  }
+  current.playlists = Object.fromEntries(
+    Object.entries(current.playlists).map(([id, ids]) => [id, ids.filter((x) => x !== videoId)])
+  );
   if (activeTask && pending[0] === videoId) activeTask.cancel();
   collect();
 }
@@ -421,6 +472,8 @@ export function downloadedBytes(): number {
 }
 
 export interface PlaylistDownloadState {
+  /** The song of this playlist being fetched right now, if any. */
+  activeTitle: string | null;
   /** Whether this playlist is marked for offline at all. */
   wanted: boolean;
   /** Songs of this playlist already on disk. */
@@ -448,12 +501,18 @@ export function playlistDownloadState(
     ? tracks.map((track) => track.videoId)
     : [...(current.playlists[playlistId] ?? [])];
   const have = ids.filter((id) => id in current.tracks).length;
-  const queued = ids.filter((id) => current.pending.includes(id));
+  // A set rather than a scan per song: this runs on every progress tick, and
+  // a few hundred songs against a few hundred queued is a lot of work to do
+  // five times a second for a number on a dial.
+  const waiting = new Set(current.pending);
+  const queued = ids.filter((id) => waiting.has(id));
   const broken = ids.filter((id) => id in current.failed).length;
   // The song in flight counts as the fraction of itself that has arrived, so a
   // long song on a short playlist does not look stuck.
   const partial = queued[0] === current.pending[0] ? current.progress : 0;
+  const active = current.active && ids.includes(current.active.videoId) ? current.active.title : null;
   return {
+    activeTitle: active,
     wanted,
     have,
     total: ids.length,
