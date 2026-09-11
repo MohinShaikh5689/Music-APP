@@ -1,9 +1,5 @@
-import {
-  hasHapticTrackWithin,
-  MusicHaptics,
-  type MusicHapticsStatus,
-} from '../../modules/music-haptics';
-import { getCurrentIsrc, isrcSettled, subscribeToIsrc } from './isrc';
+import { MusicHaptics, type MusicHapticsStatus } from '../../modules/music-haptics';
+import { getCurrentIsrc, isrcSettled, noteHapticsPlaying, subscribeToIsrc } from './isrc';
 
 /**
  * What iOS's Music Haptics is doing about the song playing.
@@ -23,24 +19,12 @@ export type HapticsState =
   | 'pending'
   /** No ISRC could be found, so there is nothing for the system to match on. */
   | 'unidentified'
-  /**
-   * On, with a code published, but the system's availability check said no.
-   *
-   * Deliberately not called unavailable. Measured on a device: iOS has played
-   * haptics for a recording this very check answered "no" about moments
-   * earlier, so a no is a weak signal rather than a verdict.
-   */
-  | 'unconfirmed'
-  /** On, and this recording has haptics. */
-  | 'available'
+  /** On, with a code published. Whether Apple holds haptics for it is Apple's. */
+  | 'ready'
   /** Haptics are playing along right now. */
   | 'playing';
 
-/** The system can leave its own availability check unanswered; see the module. */
-const PROBE_TIMEOUT_MS = 4000;
-
 let state: HapticsState = MusicHaptics?.isSupported() ? 'off' : 'unsupported';
-let checkedIsrc: string | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: HapticsState): void {
@@ -60,44 +44,59 @@ export function subscribeToHaptics(listener: () => void): () => void {
   };
 }
 
-/** Whether this recording has haptics, asked once per song. */
-async function refresh(): Promise<void> {
+/**
+ * What to say about the song that is playing.
+ *
+ * It used to ask iOS whether it held haptics for the recording. That check is
+ * not worth asking: measured across four songs in one sitting, it answered
+ * "no" about every code while the phone tapped along to all four of them, and
+ * on another day it answered "yes" to a code it now denies. It reports
+ * something, but not the thing it is named for, and a interface repeating it
+ * was telling people their song had no haptics while their hand said otherwise.
+ *
+ * So this says only what is actually known: the feature is on, and the
+ * recording either has been identified or has not. Whether Apple holds haptics
+ * for it is Apple's business, and the phone answers that itself.
+ */
+function refresh(): void {
   if (!MusicHaptics?.isSupported()) return set('unsupported');
   if (!MusicHaptics.isActive()) return set('off');
-  const isrc = getCurrentIsrc();
-  checkedIsrc = isrc;
-  // Told apart deliberately. Both end in a silent phone, but one is a lookup
-  // that has not landed or failed, and the other is Apple having no haptics
-  // for a recording we did identify - and only the second is the end of it.
-  if (!isrc) return set(isrcSettled() ? 'unidentified' : 'pending');
-  try {
-    const available = await hasHapticTrackWithin(isrc, PROBE_TIMEOUT_MS);
-    console.log(`Haptic track for ${isrc}: ${available ? 'yes' : 'no'}`);
-    // The song may have changed while the system was answering.
-    if (checkedIsrc !== isrc) return;
-    set(available ? 'available' : 'unconfirmed');
-  } catch (err) {
-    console.warn('Haptic availability check failed', err);
-    set('unconfirmed');
-  }
+  // Told apart deliberately. Both can end in a silent phone, but one is a
+  // lookup that has not landed or failed, and the other is a recording nothing
+  // could name - and only the second is the end of it.
+  if (!getCurrentIsrc()) return set(isrcSettled() ? 'unidentified' : 'pending');
+  set('ready');
 }
 
 if (MusicHaptics) {
   // Both halves of the question change on their own: the setting, from
   // Settings, and the song, from here.
   MusicHaptics.addListener('onStatusChange', (status: MusicHapticsStatus) => {
+    // The only thing iOS volunteers about any of this, and until now the one
+    // thing the log did not carry. Whether the system ever reports playing is
+    // the difference between a song with no haptic track and a song whose
+    // haptics we simply never hear about.
+    console.log(
+      `Music Haptics status: active=${status.active} playing=${status.playing}` +
+        ` isrc=${status.isrc ?? 'none'}`
+    );
     if (!status.active) return set('off');
     // The one piece of direct evidence there is, and it outranks the check.
     // Not filtered by which code it names, either: the system reports about
     // what it is playing, and if that is haptics then haptics are playing,
     // whatever we think the recording's code is.
-    if (status.playing) return set('playing');
-    refresh().catch(() => {});
+    if (status.playing) {
+      // Written down as this song's answer, so a code felt to work is kept.
+      // Not once observed firing on a device, for what it is worth: iOS has
+      // only ever reported the setting here, never playback. Kept because it
+      // costs nothing and is right the day Apple starts reporting.
+      noteHapticsPlaying();
+      return set('playing');
+    }
+    refresh();
   });
-  subscribeToIsrc(() => {
-    refresh().catch(() => {});
-  });
-  refresh().catch(() => {});
+  subscribeToIsrc(refresh);
+  refresh();
 }
 
 /** What to tell the listener, in the player's menu. */
@@ -105,10 +104,8 @@ export function hapticsLabel(current: HapticsState): string | null {
   switch (current) {
     case 'playing':
       return 'Music Haptics playing';
-    case 'available':
-      return 'Music Haptics ready';
-    case 'unconfirmed':
-      return 'Haptics not confirmed for this song';
+    case 'ready':
+      return 'Music Haptics on';
     case 'pending':
       return 'Identifying this recording';
     case 'unidentified':

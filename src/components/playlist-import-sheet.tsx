@@ -258,14 +258,18 @@ export function PlaylistImportSheet({
             ) : null}
 
             {/* Spotify's embed page carries fifty songs and no more. Its API has
-                no such limit, but wants an app of your own to ask with. */}
+                no such limit, but wants an app of your own to ask with. The
+                same keys also identify the song that is playing far faster
+                than the free register does, which is what Music Haptics runs
+                on - so they are worth setting even for someone who never
+                imports anything. */}
             <Pressable
               onPress={() => setShowKeys((value) => !value)}
               hitSlop={8}
               style={({ pressed }) => pressed && styles.pressed}>
               <ThemedText type="small" style={{ color: theme.accent }}>
                 {keysSaved
-                  ? 'Spotify keys saved - whole playlists, any length'
+                  ? 'Spotify keys saved - whole playlists, and faster haptics'
                   : 'Spotify playlists stop at 50 songs. Fix that'}
               </ThemedText>
             </Pressable>
@@ -275,7 +279,8 @@ export function PlaylistImportSheet({
                 <ThemedText type="small" themeColor="textSecondary">
                   Make an app at developer.spotify.com/dashboard, then paste its client ID and
                   secret here. They stay on this device and only read public catalogue data - they
-                  give nothing access to your Spotify account.
+                  give nothing access to your Spotify account. They also speed up identifying the
+                  song that is playing, which is what Music Haptics needs.
                 </ThemedText>
                 <TextInput
                   value={clientId}
