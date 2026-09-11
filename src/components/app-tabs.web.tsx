@@ -29,6 +29,9 @@ export default function AppTabs() {
           <TabTrigger name="library" href="/library" asChild>
             <TabButton>Library</TabButton>
           </TabTrigger>
+          <TabTrigger name="you" href="/you" asChild>
+            <TabButton>You</TabButton>
+          </TabTrigger>
         </CustomTabList>
       </TabList>
       <TabSlot style={styles.tabSlot} />

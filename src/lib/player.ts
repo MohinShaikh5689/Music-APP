@@ -8,7 +8,7 @@ import TrackPlayer, {
 } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
-import { notePlayed } from './history';
+import { noteListened, notePlayed } from './history';
 import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
 import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downloads';
 import { createHlsSourceUrl } from './hls-source';
@@ -422,6 +422,11 @@ export function trustedDuration(reportedSec: number, knownSec?: number): number 
 let endedEarly = false;
 
 export function notePlaybackProgress(positionSec: number, reportedDurationSec = 0): void {
+  // How much of the song was actually heard since the last report. A jump
+  // means a seek rather than time passing, and a negative one means the song
+  // restarted, so only a plausible step counts as listening.
+  const step = positionSec - lastKnownPosition;
+  if (currentTrack && step > 0 && step < 5) noteListened(currentTrack.videoId, step);
   if (positionSec > 0) lastKnownPosition = positionSec;
 
   // A track the player thinks is twice as long plays its audio and then sits
