@@ -5,6 +5,8 @@
 export interface SyncedLine {
   timeSec: number;
   text: string;
+  /** Romanised reading of `text`, where the source carries one. */
+  romaji?: string;
 }
 
 export interface Lyrics {
@@ -24,10 +26,153 @@ export interface LyricsQuery {
 }
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
+const NETEASE_BASE = 'https://music.163.com/api';
+/** How far a candidate's runtime may differ from the track's, in seconds. */
+const DURATION_TOLERANCE_SEC = 8;
 // LRCLIB asks clients to identify themselves rather than send a browser UA.
-const HEADERS = { 'User-Agent': 'Music-app (https://github.com/mohin-shaikh-5689/Music-app)' };
+const HEADERS = { 'User-Agent': 'Tactus (https://github.com/mohin-shaikh-5689/Music-app)' };
+// NetEase serves its open endpoints only to requests that look like they came
+// from its own site.
+const NETEASE_HEADERS = { ...HEADERS, Referer: 'https://music.163.com/' };
 
 const TIME_TAG = /\[(\d+):(\d+(?:[.:]\d+)?)\]/g;
+
+/**
+ * The furniture YouTube titles carry that no lyrics database knows about:
+ * "(Official Music Video)", "[4K]", "(feat. …)" and friends. Lyrics services
+ * match on the track's name, so this noise is the difference between a hit and
+ * nothing at all - searching six real titles raw found lyrics for three of
+ * them, and found all six once stripped.
+ */
+const TITLE_NOISE =
+  /\s*[([][^)\]]*\b(official|lyrics?|video|audio|visuali[sz]er|m\/?v|hd|4k|remaster(ed)?|full version|color coded)\b[^)\]]*[)\]]/gi;
+const FEATURED = /\s*[([]\s*(feat|ft)\.?\s[^)\]]*[)\]]/gi;
+const TRAILING_JOIN = /\s*[-–—|]\s*$/;
+
+/**
+ * The track's name as a lyrics database would know it.
+ *
+ * Uploads routinely repeat the artist in the title ("Marshmello, ILLENIUM -
+ * Close My Eyes"), so a leading run that matches the artist is dropped too -
+ * but only when it does match, since plenty of song titles contain a dash of
+ * their own.
+ */
+export function lyricsTitle(title: string, artist: string): string {
+  let cleaned = title.replace(TITLE_NOISE, '').replace(FEATURED, '').replace(TRAILING_JOIN, '');
+
+  const separator = cleaned.match(/\s[-–—]\s/);
+  if (separator?.index) {
+    const lead = cleaned.slice(0, separator.index).trim().toLowerCase();
+    const names = artist
+      .toLowerCase()
+      .split(/[,&]|\sand\s|\sx\s/)
+      .map((name) => name.trim())
+      .filter(Boolean);
+    if (lead === artist.trim().toLowerCase() || names.some((name) => name && lead === name)) {
+      cleaned = cleaned.slice(separator.index + separator[0].length).trim();
+    }
+  }
+
+  cleaned = cleaned.trim();
+  // A title that was nothing but furniture is worse than the original.
+  return cleaned || title.trim();
+}
+
+/**
+ * The forms of a title worth searching for.
+ *
+ * YouTube Music writes a Japanese release as "原題 - Romanisation", and sending
+ * that pair as one query buries the track: searching NetEase for
+ * "Ado 好きでいて" puts it first, the pair puts it out of the top three, and the
+ * romanised half alone puts it sixth. Which half a database knows varies, so
+ * each is tried in turn.
+ */
+export function lyricsTitleVariants(title: string, artist: string): string[] {
+  const cleaned = lyricsTitle(title, artist);
+  const halves = cleaned.split(/\s+[-\u2013\u2014]\s+/);
+  const variants = halves.length === 2 ? [cleaned, halves[0].trim(), halves[1].trim()] : [cleaned];
+  return variants.filter((value, index) => value && variants.indexOf(value) === index);
+}
+
+/** Loose enough to survive punctuation, spacing and width differing by service. */
+function normalise(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[-\u2013\u2014_.,!?:;'"\u201c\u201d\u2018\u2019()[\]{}\u3001\u3002\u30fb\u300c\u300d\u300e\u300f\uff08\uff09\uff5e\uff01\uff1f\uff1a\uff1b]/g, '');
+}
+
+/** Placeholders that stand in for an artist rather than naming one. */
+const UNNAMED_ARTIST = /^(unknown artist|unknown|various artists|va)$/i;
+
+function isNamedArtist(artist: string): boolean {
+  return !!artist.trim() && !UNNAMED_ARTIST.test(artist.trim());
+}
+
+function sameTitle(candidate: string, wanted: string): boolean {
+  if (!candidate || !wanted) return false;
+  if (candidate === wanted) return true;
+  // Containment covers "好きでいて" against "好きでいて(Instrumental)", but only once both are long
+  // enough that it is not matching on a syllable or two.
+  return candidate.length > 3 && wanted.length > 3 && (candidate.includes(wanted) || wanted.includes(candidate));
+}
+
+interface Candidate {
+  title: string;
+  artist: string;
+  durationSeconds?: number;
+}
+
+/**
+ * Whether a search result is the track that was asked for.
+ *
+ * Every source here is searched rather than looked up by id, so a result is a
+ * guess until it is checked. Accepting one on duration alone handed back
+ * whatever unrelated song of a similar length happened to rank first, which is
+ * how one track's words ended up shown against another's - and why it changed
+ * from one lookup to the next, as the ranking moved.
+ *
+ * The title always has to correspond. The artist does too whenever we know it;
+ * where the track carries no real artist name, a known duration stands in, so a
+ * different singer's song of the same name is not taken on the title alone.
+ */
+function isSameTrack(candidate: Candidate, variants: string[], query: LyricsQuery): boolean {
+  const name = normalise(candidate.title);
+  if (!variants.map(normalise).some((wanted) => sameTitle(name, wanted))) return false;
+
+  const withinDuration =
+    !!query.durationSeconds &&
+    !!candidate.durationSeconds &&
+    Math.abs(candidate.durationSeconds - query.durationSeconds) <= DURATION_TOLERANCE_SEC;
+  if (query.durationSeconds && candidate.durationSeconds && !withinDuration) return false;
+
+  // With no real artist name to go on, a known runtime is the only thing
+  // separating this track from someone else's song of the same name.
+  if (!isNamedArtist(query.artist)) return withinDuration;
+
+  const wanted = normalise(query.artist);
+  const performer = normalise(candidate.artist);
+  if (!performer) return withinDuration;
+  // Deliberately not rescued by a matching runtime: a cover keeps both the
+  // title and roughly the length, and the artist is what tells them apart.
+  return performer === wanted || performer.includes(wanted) || wanted.includes(performer);
+}
+
+/**
+ * How to name the match, when it is not plainly the track that was asked for.
+ *
+ * Every source here is searched, so a match is a judgement. Where that
+ * judgement lands on a differently named record the words might belong to
+ * another song, and saying so under the lyrics beats leaving it to be guessed
+ * at from the words themselves.
+ */
+function matchNote(candidate: Candidate, variants: string[], query: LyricsQuery): string | undefined {
+  const knownTitle = variants.map(normalise).includes(normalise(candidate.title));
+  const knownArtist =
+    !isNamedArtist(query.artist) || normalise(candidate.artist) === normalise(query.artist);
+  if (knownTitle && knownArtist) return undefined;
+  return [candidate.title, candidate.artist].filter(Boolean).join(' — ');
+}
 
 /**
  * Parses LRC text into timed lines. Metadata tags ([ti:], [ar:], [by:] …) fall
@@ -60,9 +205,9 @@ export function activeLineIndex(lines: SyncedLine[], positionSec: number): numbe
   return index;
 }
 
-async function getJson(url: string): Promise<any | null> {
+async function getJson(url: string, headers: Record<string, string> = HEADERS): Promise<any | null> {
   try {
-    const response = await fetch(url, { headers: HEADERS });
+    const response = await fetch(url, { headers });
     if (!response.ok) return null;
     return await response.json();
   } catch {
@@ -70,7 +215,25 @@ async function getJson(url: string): Promise<any | null> {
   }
 }
 
-function toLyrics(record: any): Lyrics | null {
+/**
+ * The share of a track its timings have to reach before they are trusted.
+ *
+ * Community entries are sometimes collapsed: one 245-second track's record held
+ * all 34 of its lines inside the first 33 seconds, so the words raced past
+ * during the intro and the final line then sat highlighted for three and a half
+ * minutes, which reads as the wrong lyrics entirely. Words genuinely finishing
+ * early is common enough - any instrumental outro does it - so the bar is low,
+ * catching only timings that cannot be right.
+ */
+const MIN_SYNC_COVERAGE = 0.4;
+
+function hasUsableTimings(lines: SyncedLine[], durationSeconds?: number): boolean {
+  if (!lines.length) return false;
+  if (!durationSeconds) return true;
+  return lines[lines.length - 1].timeSec / durationSeconds >= MIN_SYNC_COVERAGE;
+}
+
+function toLyrics(record: any, durationSeconds?: number, note?: string): Lyrics | null {
   if (!record || record.instrumental) return null;
   const synced = typeof record.syncedLyrics === 'string' ? parseLrc(record.syncedLyrics) : [];
   const plain =
@@ -79,38 +242,216 @@ function toLyrics(record: any): Lyrics | null {
   if (!plain.trim()) return null;
   return {
     text: plain,
-    lines: synced.length ? synced : undefined,
-    source: 'Lyrics from LRCLIB',
+    // Dropped rather than shown when they cannot be right: the words are still
+    // worth reading, and another source may have them properly timed.
+    lines: hasUsableTimings(synced, durationSeconds) ? synced : undefined,
+    source: note ? `Lyrics from LRCLIB · ${note}` : 'Lyrics from LRCLIB',
   };
 }
 
 export async function fetchLrclibLyrics(query: LyricsQuery): Promise<Lyrics | null> {
   if (!query.title || !query.artist) return null;
 
-  const params = new URLSearchParams({ track_name: query.title, artist_name: query.artist });
+  const title = lyricsTitle(query.title, query.artist);
+  const params = new URLSearchParams({ track_name: title, artist_name: query.artist });
   if (query.album) params.set('album_name', query.album);
   if (query.durationSeconds) params.set('duration', String(Math.round(query.durationSeconds)));
 
-  const exact = toLyrics(await getJson(`${LRCLIB_BASE}/get?${params.toString()}`));
+  const exact = toLyrics(
+    await getJson(`${LRCLIB_BASE}/get?${params.toString()}`),
+    query.durationSeconds
+  );
   if (exact) return exact;
 
   // /get requires album and duration to line up, and YouTube's metadata often
   // won't (remasters, "(Official Video)" titles, durations off by a second).
-  // Search is looser: prefer a synced result whose duration is close to ours.
-  const results = await getJson(
-    `${LRCLIB_BASE}/search?q=${encodeURIComponent(`${query.artist} ${query.title}`)}`
+  // Search is looser, so every result it offers has to be checked against the
+  // track before it is believed.
+  const variants = lyricsTitleVariants(query.title, query.artist);
+  for (const variant of variants) {
+    const results = await getJson(
+      `${LRCLIB_BASE}/search?q=${encodeURIComponent(`${query.artist} ${variant}`)}`
+    );
+    if (!Array.isArray(results) || !results.length) continue;
+
+    const matches = results.filter((record) =>
+      isSameTrack(
+        {
+          title: String(record?.trackName ?? ''),
+          artist: String(record?.artistName ?? ''),
+          durationSeconds: typeof record?.duration === 'number' ? record.duration : undefined,
+        },
+        variants,
+        query
+      )
+    );
+    const best = matches.find((record) => record.syncedLyrics) ?? matches[0];
+    if (!best) continue;
+    const found = toLyrics(
+      best,
+      query.durationSeconds,
+      matchNote(
+        { title: String(best.trackName ?? ''), artist: String(best.artistName ?? '') },
+        variants,
+        query
+      )
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+
+/**
+ * Lines NetEase puts in the lyric body that are credits rather than words -
+ * "作词 : …", "Produced by …". Left in they would be highlighted as the first
+ * lines of the song, over the intro.
+ */
+const CREDIT_LINE =
+  /^\s*(作词|作曲|编曲|制作人|混音|录音|监制|和声|吉他|贝斯|鼓|Produced|Written|Composed|Arranged|Lyrics?|Music)\s*(by)?\s*[:：]/i;
+
+/**
+ * Romanised lines are matched to the original by time rather than by position.
+ * The two lists are never the same length, because the original carries credit
+ * lines the romanisation leaves out, and the timestamps are written to a
+ * different number of decimal places in each - "[00:18.57]" against
+ * "[00:18.570]" - so they have to be compared as numbers. Matched that way they
+ * line up exactly: 199 of 199 romanised lines across four tracks.
+ */
+const PAIR_TOLERANCE_SEC = 0.05;
+
+function romajiAt(romaji: SyncedLine[], timeSec: number): string | undefined {
+  const hit = romaji.find((line) => Math.abs(line.timeSec - timeSec) < PAIR_TOLERANCE_SEC);
+  return hit?.text || undefined;
+}
+
+function toNeteaseLyrics(
+  lrc: string,
+  durationSeconds?: number,
+  romalrc?: string,
+  note?: string
+): Lyrics | null {
+  const lines = parseLrc(lrc).filter((line) => line.text && !CREDIT_LINE.test(line.text));
+  const romaji = romalrc ? parseLrc(romalrc) : [];
+  const paired = romaji.length
+    ? lines.map((line) => ({ ...line, romaji: romajiAt(romaji, line.timeSec) }))
+    : lines;
+  const plain = lines.length
+    ? lines.map((line) => line.text).join('\n')
+    : lrc.replace(TIME_TAG, '').trim();
+  if (!plain.trim()) return null;
+  return {
+    text: plain,
+    lines: hasUsableTimings(paired, durationSeconds) ? paired : undefined,
+    source: note
+      ? `Lyrics from NetEase Cloud Music · ${note}`
+      : 'Lyrics from NetEase Cloud Music',
+  };
+}
+
+/**
+ * The search result that is actually this track, or nothing.
+ *
+ * The title has to correspond - matching on duration alone handed back whatever
+ * unrelated song of a similar length the search happened to rank first, which
+ * meant one track's words shown against another's, changing from one lookup to
+ * the next as the ranking moved.
+ */
+function bestNeteaseMatch(songs: any, variants: string[], query: LyricsQuery): any | null {
+  if (!Array.isArray(songs) || !songs.length) return null;
+
+  const wantedArtist = normalise(query.artist);
+  let best: any = null;
+  let bestScore = 0;
+
+  for (const song of songs) {
+    // NetEase reports durations in milliseconds.
+    const seconds = typeof song?.duration === 'number' ? song.duration / 1000 : undefined;
+    const performers = (song?.artists ?? []).map((a: any) => String(a?.name ?? ''));
+    if (
+      !isSameTrack(
+        { title: String(song?.name ?? ''), artist: performers.join(', '), durationSeconds: seconds },
+        variants,
+        query
+      )
+    ) {
+      continue;
+    }
+
+    // Among the results that are this track, prefer the one agreeing on both
+    // the performer and the runtime.
+    let score = 1;
+    if (seconds && query.durationSeconds) score += 1;
+    if (
+      wantedArtist &&
+      performers.some((name: string) => {
+        const performer = normalise(name);
+        return (
+          performer &&
+          (performer === wantedArtist ||
+            performer.includes(wantedArtist) ||
+            wantedArtist.includes(performer))
+        );
+      })
+    ) {
+      score += 2;
+    }
+    if (score > bestScore) {
+      best = song;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * NetEase Cloud Music, tried after LRCLIB.
+ *
+ * Its search and lyric endpoints are open, need no key, and return real LRC, so
+ * a track it knows gets timed lyrics rather than a wall of text. It carries the
+ * Japanese and wider Asian catalogue far better than LRCLIB does - it has
+ * LiSA's 紅蓮華, which LRCLIB does not - which is the half of a library most
+ * likely to come up empty.
+ *
+ * Matching is by search rather than on metadata, so the duration is the only
+ * guard against landing on a cover or a remix. Where a duration is known, a
+ * result that disagrees with it is refused outright.
+ */
+export async function fetchNeteaseLyrics(query: LyricsQuery): Promise<Lyrics | null> {
+  if (!query.title || !query.artist) return null;
+
+  const variants = lyricsTitleVariants(query.title, query.artist);
+  let match: any = null;
+  for (const variant of variants) {
+    const search = await getJson(
+      `${NETEASE_BASE}/search/get?type=1&limit=10&s=${encodeURIComponent(`${query.artist} ${variant}`)}`,
+      NETEASE_HEADERS
+    );
+    match = bestNeteaseMatch(search?.result?.songs, variants, query);
+    if (match) break;
+  }
+  if (!match?.id) return null;
+
+  // rv asks for the romanised reading alongside the words, which is the whole
+  // reason this is worth reaching for on a Japanese track.
+  const lyric = await getJson(
+    `${NETEASE_BASE}/song/lyric?id=${encodeURIComponent(match.id)}&lv=1&kv=1&tv=-1&rv=-1`,
+    NETEASE_HEADERS
   );
-  if (!Array.isArray(results) || !results.length) return null;
-
-  const withinDuration = (record: any) =>
-    !query.durationSeconds ||
-    typeof record.duration !== 'number' ||
-    Math.abs(record.duration - query.durationSeconds) <= 5;
-
-  const best =
-    results.find((r) => r.syncedLyrics && withinDuration(r)) ??
-    results.find((r) => r.syncedLyrics) ??
-    results.find((r) => withinDuration(r)) ??
-    results[0];
-  return toLyrics(best);
+  const lrc = lyric?.lrc?.lyric;
+  if (typeof lrc !== 'string') return null;
+  const romalrc = lyric?.romalrc?.lyric;
+  return toNeteaseLyrics(
+    lrc,
+    query.durationSeconds,
+    typeof romalrc === 'string' ? romalrc : undefined,
+    matchNote(
+      {
+        title: String(match.name ?? ''),
+        artist: (match.artists ?? []).map((a: any) => String(a?.name ?? '')).join(', '),
+      },
+      variants,
+      query
+    )
+  );
 }

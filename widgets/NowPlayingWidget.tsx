@@ -8,7 +8,7 @@ interface NowPlayingWidgetProps {
 
 export function NowPlayingWidget({
   title = 'Nothing playing',
-  artist = 'Open Music-app to start',
+  artist = 'Open Tactus to start',
 }: NowPlayingWidgetProps) {
   return (
     <FlexWidget
