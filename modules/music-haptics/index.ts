@@ -26,3 +26,29 @@ declare class MusicHapticsModule extends NativeModule<MusicHapticsEvents> {
  * Callers fall back rather than assuming it is there.
  */
 export const MusicHaptics = requireOptionalNativeModule<MusicHapticsModule>('MusicHaptics');
+
+/**
+ * Whether Apple holds a haptic track for a recording, with a deadline.
+ *
+ * The system's own check takes a completion handler and is under no obligation
+ * to call it - for a code outside its catalogue it can simply never answer,
+ * and a promise that never settles is worse than a no. Anything that has not
+ * come back in time is treated as a no, which is what an unanswered question
+ * means here anyway.
+ */
+export async function hasHapticTrackWithin(isrc: string, timeoutMs: number): Promise<boolean> {
+  if (!MusicHaptics?.isSupported()) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      MusicHaptics.hasHapticTrack(isrc),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { loadLikes } from './likes';
+import { stopAndForgetQueue } from './player';
 
 import { supabase } from './supabase';
 
@@ -51,6 +52,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut: async () => {
         const { error } = await supabase.auth.signOut();
         if (error) throw error;
+        // After the sign out rather than before it: a sign out that fails
+        // should leave the music exactly where it was.
+        await stopAndForgetQueue();
       },
     }),
     [session, ready]

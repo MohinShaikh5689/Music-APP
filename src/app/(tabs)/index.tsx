@@ -43,7 +43,7 @@ const MAX_SIMILAR_ARTISTS = 20;
 
 export default function HomeScreen() {
   const theme = useTheme();
-  const { session, ready } = useAuth();
+  const { session } = useAuth();
   const userId = session?.user.id;
   const [shelves, setShelves] = useState<HomeShelf[] | null>(null);
   // Keyed by account rather than cleared when one ends: signing out has to
@@ -320,23 +320,10 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          {/* Two dead ends to avoid: signed out there is no account to pick
-              artists into, and signed in with none picked the page would be
-              the same for everyone with no way to say so. */}
-          {ready && !session ? (
-            <Pressable
-              onPress={() => router.push('/library')}
-              style={({ pressed }) => [
-                styles.prompt,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <ThemedText style={styles.promptTitle}>Make this yours</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                Sign in and pick the artists you want to hear about.
-              </ThemedText>
-            </Pressable>
-          ) : session && !favourites.length ? (
+          {/* With no artists picked this page would be the same for everyone
+              and say nothing about why. Signing out is no longer a case to
+              handle here: there is no way into the app without an account. */}
+          {!favourites.length ? (
             <Pressable
               onPress={() => setPicking(true)}
               style={({ pressed }) => [

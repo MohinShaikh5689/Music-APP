@@ -9,7 +9,7 @@ import TrackPlayer, {
 import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
 import { notePlayed } from './history';
-import { noteCurrentTrack } from './isrc';
+import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
 import { resolveStream, type TrackSummary } from './music';
@@ -433,6 +433,8 @@ export function recoverFromPlaybackError(): Promise<boolean> {
       });
       if (resumeAt > 1) await TrackPlayer.seekTo(resumeAt);
       await TrackPlayer.play();
+      // This load clears the Now Playing item too.
+      republishNowPlayingIsrc();
       return await confirmPlaying();
     } catch (err) {
       console.error('Playback recovery failed', err);
@@ -537,6 +539,9 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
   noteCurrentTrack(track);
   try {
     await loadAndPlay(track, onDiagnostic, startAtSec);
+    // After the load, never before it: loading resets the player and the reset
+    // clears the Now Playing item, which would take the code with it.
+    republishNowPlayingIsrc();
   } finally {
     resolving = false;
     publishQueue();
@@ -822,6 +827,30 @@ export function removeFromQueue(index: number): void {
   }
   saveQueue();
   publishQueue();
+}
+
+/**
+ * Stops everything and forgets the queue, for signing out.
+ *
+ * Without this the audio carried on behind the sign in form, with nothing on
+ * screen to pause it - and the next account to sign in on this device would
+ * have inherited the last one's queue and resume point, which are nobody's
+ * business but the listener who built them.
+ */
+export async function stopAndForgetQueue(): Promise<void> {
+  queue = [];
+  queueIndex = -1;
+  playOrder = [];
+  currentTrack = null;
+  pendingResume = null;
+  lastKnownPosition = 0;
+  lastSavedPosition = 0;
+  // So the next sign in reads nothing rather than the last session's queue.
+  restored = false;
+  saveQueue();
+  clearSleepTimer();
+  publishQueue();
+  await TrackPlayer.reset().catch(() => {});
 }
 
 export async function playQueueIndex(index: number): Promise<void> {
