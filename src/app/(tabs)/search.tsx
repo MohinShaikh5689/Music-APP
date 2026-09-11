@@ -196,27 +196,35 @@ export default function SearchScreen() {
           </View>
         )}
 
-        <View style={styles.scopeRow}>
-          {SCOPES.map((option) => {
-            const selected = option.key === scope;
-            return (
-              <GlassSurface
-                key={option.key}
-                style={styles.scopeChip}
-                tintColor={selected ? theme.accent : undefined}>
+        {/* One pill rather than two chips. These are two states of one
+            choice, not two separate things to switch on, and a single track
+            with the answer sitting inside it says that where a pair of
+            buttons with a gap between them does not. */}
+        <GlassSurface style={styles.scopePill}>
+          <View style={styles.scopeTrack}>
+            {SCOPES.map((option) => {
+              const selected = option.key === scope;
+              return (
                 <Pressable
+                  key={option.key}
                   onPress={() => onSelectScope(option.key)}
-                  style={({ pressed }) => [styles.scopeChipFill, pressed && styles.pressed]}>
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.scopeSegment,
+                    selected && { backgroundColor: theme.accent },
+                    pressed && styles.pressed,
+                  ]}>
                   <ThemedText
                     type="smallBold"
                     style={{ color: selected ? theme.accentText : theme.text }}>
                     {option.label}
                   </ThemedText>
                 </Pressable>
-              </GlassSurface>
-            );
-          })}
-        </View>
+              );
+            })}
+          </View>
+        </GlassSurface>
 
         {scope === 'artists' ? (
           <FlatList
@@ -393,17 +401,26 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
-  scopeRow: {
-    flexDirection: 'row',
-    gap: Spacing.two,
-  },
-  scopeChip: {
+  scopePill: {
     borderRadius: 999,
     overflow: 'hidden',
+    // Hugs its two words rather than stretching the width of the page, which
+    // would read as a pair of tabs instead of one control.
+    alignSelf: 'flex-start',
   },
-  // The padding lives on the pressable inside the glass, so the whole chip is
-  // the tap target rather than just the label.
-  scopeChipFill: {
+  scopeTrack: {
+    flexDirection: 'row',
+    // A hair of the glass showing all round the selected segment is what makes
+    // it read as sitting inside the track rather than replacing it.
+    padding: 3,
+  },
+  // The padding lives on the pressable, so the whole segment is the tap target
+  // rather than just the label. Equal widths so the control does not resize as
+  // the longer word is selected.
+  scopeSegment: {
+    minWidth: 96,
+    alignItems: 'center',
+    borderRadius: 999,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one + 2,
   },
