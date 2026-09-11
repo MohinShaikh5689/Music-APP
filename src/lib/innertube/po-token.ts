@@ -1,7 +1,7 @@
 import { getChallenge } from 'bgutils-js/botguard';
 import { buildURL, getHeaders } from 'bgutils-js/utils';
 import { BOTGUARD_BUNDLE } from './botguard-bundle';
-import { ATTESTATION_TIMEOUT_MS, evalInWebView } from './eval-bridge';
+import { ATTESTATION_TIMEOUT_MS, evalInWebView, getBridgeGeneration } from './eval-bridge';
 
 // YouTube's media servers serve only about the first megabyte of a stream URL
 // (~60s of audio) and answer 403 to every range past that unless the URL
@@ -31,6 +31,8 @@ interface IntegrityTokenResponse {
 
 let sessionPromise: Promise<void> | null = null;
 let sessionExpiresAt = 0;
+/** The WebView page the attestation lives in. See getBridgeGeneration. */
+let sessionGeneration = -1;
 
 async function runInWebView(expression: string): Promise<unknown> {
   return evalInWebView(`return ${expression};`, ATTESTATION_TIMEOUT_MS);
@@ -83,9 +85,13 @@ async function createSession(): Promise<void> {
   await runInWebView(`globalThis.__po.setIntegrityToken(${JSON.stringify(integrityTokenData)})`);
 
   sessionExpiresAt = Date.now() + estimatedTtlSecs * 1000 - EXPIRY_MARGIN_MS;
+  sessionGeneration = getBridgeGeneration();
 }
 
 function ensureSession(): Promise<void> {
+  // A reloaded page took the attestation with it, however long the token had
+  // left to run: the token is minted by code that no longer exists.
+  if (sessionPromise && sessionGeneration !== getBridgeGeneration()) sessionPromise = null;
   if (sessionPromise && Date.now() < sessionExpiresAt) return sessionPromise;
   sessionExpiresAt = 0;
   sessionPromise = createSession().catch((err) => {
@@ -102,8 +108,29 @@ function ensureSession(): Promise<void> {
  * another, so this is called per track.
  */
 export async function mintPoToken(videoId: string): Promise<string> {
+  try {
+    return await mintOnce(videoId);
+  } catch (err) {
+    // The page can go away between the check above and the call itself, and
+    // the symptom is `globalThis.__po` being undefined rather than anything
+    // that reads as a reload. One rebuild and one retry, so a track that could
+    // have played is not cut off at a megabyte over a race.
+    if (!isMissingVm(err)) throw err;
+    sessionPromise = null;
+    sessionExpiresAt = 0;
+    return await mintOnce(videoId);
+  }
+}
+
+async function mintOnce(videoId: string): Promise<string> {
   await ensureSession();
   const token = await runInWebView(`globalThis.__po.mint(${JSON.stringify(videoId)})`);
   if (typeof token !== 'string' || !token) throw new Error('BotGuard returned no token');
   return token;
+}
+
+/** The shape a vanished attestation comes back as, on either engine. */
+function isMissingVm(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes('__po');
 }

@@ -1,39 +1,85 @@
 import { Platform } from 'react-native';
-import TrackPlayer, { Capability, Event, IOSCategory, State } from 'react-native-track-player';
+import TrackPlayer, {
+  Capability,
+  Event,
+  IOSCategory,
+  RepeatMode,
+  State,
+} from 'react-native-track-player';
 import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
+import { notePlayed } from './history';
+import { noteCurrentTrack } from './isrc';
 import { createHlsSourceUrl } from './hls-source';
+import { localStore } from './local-store';
 import { resolveStream, type TrackSummary } from './music';
+import { shuffled } from './shuffle';
 
 let setupPromise: Promise<void> | null = null;
 
 export function setupPlayer(): Promise<void> {
   if (!setupPromise) {
-    setupPromise = (async () => {
-      await TrackPlayer.setupPlayer({
-        // Explicit rather than relying on the native default: `.playback`
-        // is what actually lets audio play through the iOS silent/mute
-        // switch and continue in the background - the default `ambient`-
-        // like categories would otherwise produce total, error-free silence
-        // exactly when the switch is flipped, which is easy to mistake for
-        // a broken stream.
-        iosCategory: IOSCategory.Playback,
-      });
-      await TrackPlayer.updateOptions({
-        capabilities: [
-          Capability.Play,
-          Capability.Pause,
-          Capability.SkipToNext,
-          Capability.SkipToPrevious,
-        ],
-        compactCapabilities: [Capability.Play, Capability.Pause],
-        // Drives lastKnownPosition below, so a failed stream can be resumed
-        // from where it died rather than from the start.
-        progressUpdateEventInterval: 1,
-      });
-    })();
+    // Before the awaits below, so the mini bar shows the last session's track
+    // immediately rather than after the native player has been configured.
+    restorePlayback();
+    setupPromise = configurePlayer().catch((err) => {
+      // Don't leave a rejected promise cached. Every later caller would be
+      // handed the same old failure back without anything having been retried,
+      // so one bad launch left the player unconfigured for the whole session.
+      setupPromise = null;
+      throw err;
+    });
   }
   return setupPromise;
+}
+
+async function configurePlayer(): Promise<void> {
+  try {
+    await TrackPlayer.setupPlayer({
+      // Explicit rather than relying on the native default: `.playback`
+      // is what actually lets audio play through the iOS silent/mute
+      // switch and continue in the background - the default `ambient`-
+      // like categories would otherwise produce total, error-free silence
+      // exactly when the switch is flipped, which is easy to mistake for
+      // a broken stream.
+      iosCategory: IOSCategory.Playback,
+    });
+  } catch (err) {
+    // The native player outlives the JS bundle: Android keeps the playback
+    // service running after the app is killed, and reattaching a dev client
+    // reuses a process that is still initialised. setupPlayer() then rejects
+    // with player_already_initialized, which is not a failure - the player is
+    // there and perfectly usable. Treating it as one aborted this function
+    // before updateOptions below, and that call is the only thing that
+    // registers the remote capabilities, so the lock screen and the Dynamic
+    // Island came back showing the track with dead buttons.
+    if (!isAlreadyInitialized(err)) throw err;
+  }
+  await TrackPlayer.updateOptions({
+    capabilities: [
+      Capability.Play,
+      Capability.Pause,
+      Capability.SkipToNext,
+      Capability.SkipToPrevious,
+      // Enables MPRemoteCommandCenter's changePlaybackPosition command,
+      // which is what makes the lock screen's and Dynamic Island's
+      // scrubber draggable rather than a read-only progress line. The
+      // drag arrives as Event.RemoteSeek, handled in service.js.
+      Capability.SeekTo,
+    ],
+    compactCapabilities: [Capability.Play, Capability.Pause],
+    // Drives lastKnownPosition below, so a failed stream can be resumed
+    // from where it died rather than from the start.
+    progressUpdateEventInterval: 1,
+  });
+  // After setup, not with the rest of the restore: the native player has
+  // to exist before it will accept a repeat mode.
+  applyNativeRepeat();
+}
+
+function isAlreadyInitialized(err: unknown): boolean {
+  const { code, message } = (err ?? {}) as { code?: string; message?: string };
+  return code === 'player_already_initialized' || !!message?.includes('already been initialized');
 }
 
 // State for stream recovery. googlevideo URLs stop serving after a handful of
@@ -63,6 +109,62 @@ export interface QueueSnapshot {
    * "paused".
    */
   resolving: boolean;
+  /** What happens when the queue or the track runs out. */
+  repeat: RepeatSetting;
+  /** Whether next and previous follow a shuffled order rather than the list. */
+  shuffle: boolean;
+  /**
+   * When playback will stop by itself, as a timestamp, or null for never.
+   * A time rather than a countdown so the UI can tick without this module
+   * publishing once a second.
+   */
+  sleepAt: number | null;
+  /** Stop at the end of the song instead of at a time. */
+  sleepAfterTrack: boolean;
+  /**
+   * Where a restored session is waiting to pick up, in seconds, or 0 when
+   * there is nothing pending. Nothing is loaded into the native player until
+   * the first play, so this is the only thing the UI can draw a scrubber from
+   * on a cold start - the player itself reports a flat 0 of 0.
+   */
+  pendingPositionSec: number;
+}
+
+/**
+ * 'queue' loops back to the first track once the last one ends; 'one' plays
+ * the same track over. Ours rather than the player's own RepeatMode, which
+ * cannot express 'queue' here - the native queue deliberately holds a single
+ * track, so looping the whole thing is something only this module can do.
+ */
+export type RepeatSetting = 'off' | 'queue' | 'one';
+const REPEAT_KEY = 'playback.repeat';
+let repeatSetting: RepeatSetting = 'off';
+
+/**
+ * Shuffle is an order laid over the queue rather than a reordering of it.
+ *
+ * The list someone can see stays as they built it - dragging a song in the
+ * queue while shuffle is on would otherwise move something they are not
+ * looking at - and this holds the indices into it, in the order they will be
+ * played. Rebuilt whenever the queue itself changes.
+ */
+const SHUFFLE_KEY = 'playback.shuffle';
+let shuffleOn = false;
+let playOrder: number[] = [];
+
+/** The shuffled order, starting from whatever is playing now. */
+function rebuildPlayOrder(): void {
+  if (!shuffleOn || !queue.length) {
+    playOrder = [];
+    return;
+  }
+  const rest = queue.map((_track, index) => index).filter((index) => index !== queueIndex);
+  playOrder = queueIndex >= 0 ? [queueIndex, ...shuffled(rest)] : shuffled(rest);
+}
+
+/** Where the playing track sits in the shuffled order, or -1. */
+function orderPosition(): number {
+  return playOrder.indexOf(queueIndex);
 }
 
 let resolving = false;
@@ -73,13 +175,24 @@ let queueSnapshot: QueueSnapshot = {
   hasPrevious: false,
   hasNext: false,
   resolving: false,
+  repeat: 'off',
+  shuffle: false,
+  sleepAt: null,
+  sleepAfterTrack: false,
+  pendingPositionSec: 0,
 };
 
 function publishQueue(): void {
+  const pendingPositionSec = pendingResume?.positionSec ?? 0;
   if (
     queue === queueSnapshot.tracks &&
     queueIndex === queueSnapshot.index &&
-    resolving === queueSnapshot.resolving
+    resolving === queueSnapshot.resolving &&
+    repeatSetting === queueSnapshot.repeat &&
+    shuffleOn === queueSnapshot.shuffle &&
+    sleepAt === queueSnapshot.sleepAt &&
+    sleepAfterTrack === queueSnapshot.sleepAfterTrack &&
+    pendingPositionSec === queueSnapshot.pendingPositionSec
   ) {
     return;
   }
@@ -88,8 +201,18 @@ function publishQueue(): void {
     tracks: queue,
     index: queueIndex,
     hasPrevious: queueIndex > 0,
-    hasNext: queueIndex >= 0 && queueIndex < queue.length - 1,
+    // With a loop on there is always somewhere further to go. Shuffled, the
+    // end of the list is not the end of the order.
+    hasNext:
+      queueIndex >= 0 &&
+      (repeatSetting !== 'off' ||
+        (shuffleOn ? orderPosition() < playOrder.length - 1 : queueIndex < queue.length - 1)),
     resolving,
+    repeat: repeatSetting,
+    shuffle: shuffleOn,
+    sleepAt,
+    sleepAfterTrack,
+    pendingPositionSec,
   };
   queueListeners.forEach((listener) => listener());
 }
@@ -104,6 +227,117 @@ export function subscribeToQueue(listener: () => void): () => void {
 export function getQueueSnapshot(): QueueSnapshot {
   return queueSnapshot;
 }
+/**
+ * What was playing when the app was last closed, kept on the device so it comes
+ * back rather than the player starting empty every launch.
+ *
+ * The queue and the position are separate keys because they change on wildly
+ * different schedules: the queue only when a track is picked, the position
+ * every few seconds throughout.
+ */
+const RESUME_QUEUE_KEY = 'playback.queue';
+const RESUME_POSITION_KEY = 'playback.position';
+const RESUME_VERSION = 1;
+/**
+ * A cap on what is written back. An imported playlist can run to thousands of
+ * tracks, and re-serialising all of them on every skip is not worth it - a
+ * window either side of where we are covers anywhere the user can get to.
+ */
+const MAX_SAVED_TRACKS = 400;
+/** How far playback has to move before the position is written again. */
+const POSITION_SAVE_STEP_SEC = 5;
+
+/**
+ * The track a restored queue is waiting to pick up, and where in it. Held
+ * rather than played: coming back to the app should show what you were
+ * listening to, not start making noise on its own.
+ */
+let pendingResume: { track: TrackSummary; positionSec: number } | null = null;
+let restored = false;
+let lastSavedPosition = 0;
+
+/** The slice of the queue worth keeping, with the index moved to match. */
+function savedWindow(): { tracks: TrackSummary[]; index: number } {
+  if (queue.length <= MAX_SAVED_TRACKS) return { tracks: queue, index: queueIndex };
+  const half = Math.floor(MAX_SAVED_TRACKS / 2);
+  const start = Math.max(0, Math.min(queueIndex - half, queue.length - MAX_SAVED_TRACKS));
+  return { tracks: queue.slice(start, start + MAX_SAVED_TRACKS), index: queueIndex - start };
+}
+
+function saveQueue(): void {
+  try {
+    if (queueIndex < 0 || !queue.length) {
+      localStore.remove(RESUME_QUEUE_KEY);
+      localStore.remove(RESUME_POSITION_KEY);
+      return;
+    }
+    const { tracks, index } = savedWindow();
+    localStore.set(RESUME_QUEUE_KEY, JSON.stringify({ version: RESUME_VERSION, tracks, index }));
+  } catch {
+    // Losing the resume point is not a reason to fail playback.
+  }
+}
+
+function savePosition(positionSec: number): void {
+  lastSavedPosition = positionSec;
+  try {
+    localStore.set(RESUME_POSITION_KEY, String(Math.floor(positionSec)));
+  } catch {
+    // As above.
+  }
+}
+
+/**
+ * Brings back the queue from the last session, without touching the player.
+ * Synchronous so the mini bar is on screen before the native player is even
+ * set up, and a no-op once something is already queued.
+ */
+export function restorePlayback(): void {
+  if (restored || queue.length) return;
+  restored = true;
+  const savedRepeat = localStore.get(REPEAT_KEY);
+  if (savedRepeat === 'queue' || savedRepeat === 'one') repeatSetting = savedRepeat;
+  shuffleOn = localStore.get(SHUFFLE_KEY) === 'on';
+  try {
+    const raw = localStore.get(RESUME_QUEUE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved?.version !== RESUME_VERSION || !Array.isArray(saved.tracks)) return;
+    const index = Number(saved.index);
+    const track = saved.tracks[index];
+    if (!track?.videoId) return;
+
+    const savedPosition = Number(localStore.get(RESUME_POSITION_KEY));
+    const positionSec = Number.isFinite(savedPosition) && savedPosition > 0 ? savedPosition : 0;
+
+    queue = saved.tracks;
+    queueIndex = index;
+    currentTrack = track;
+    lastKnownPosition = positionSec;
+    lastSavedPosition = positionSec;
+    pendingResume = { track, positionSec };
+    rebuildPlayOrder();
+    publishQueue();
+  } catch {
+    // A record we cannot read is worse than none at all.
+    localStore.remove(RESUME_QUEUE_KEY);
+    localStore.remove(RESUME_POSITION_KEY);
+  }
+}
+
+/** Picks up a restored queue on the first play. True if it took the play. */
+async function resumePending(): Promise<boolean> {
+  const resume = pendingResume;
+  if (!resume) return false;
+  pendingResume = null;
+  await playTrack(resume.track, {
+    queue,
+    index: queueIndex,
+    startAtSec: resume.positionSec,
+  });
+  return true;
+}
+
 let lastKnownPosition = 0;
 let recoveryAttempts = 0;
 let lastRecoveryPosition = 0;
@@ -112,12 +346,41 @@ const MAX_RECOVERY_ATTEMPTS = 3;
 
 export function notePlaybackProgress(positionSec: number): void {
   if (positionSec > 0) lastKnownPosition = positionSec;
+  // Every few seconds rather than every tick: the service reports once a
+  // second, and the resume point does not need that resolution.
+  if (Math.abs(positionSec - lastSavedPosition) >= POSITION_SAVE_STEP_SEC) {
+    savePosition(positionSec);
+  }
   // A long track can legitimately outlive several stream URLs, so the attempt
   // budget is meant to stop a *failure loop*, not to cap a track's lifetime.
   // Once a recovery has produced real, sustained playback, give it back.
   if (recoveryAttempts > 0 && positionSec - lastRecoveryPosition > 30) {
     recoveryAttempts = 0;
   }
+}
+
+/**
+ * Writes the resume point straight away, for the moments progress events do
+ * not cover. They only tick while the player is playing, so a scrub made on
+ * the lock screen while paused - or the last few seconds before a pause - was
+ * lost if the app was killed before playback started again.
+ */
+export function notePlaybackPosition(positionSec: number): void {
+  if (!Number.isFinite(positionSec) || positionSec < 0) return;
+  lastKnownPosition = positionSec;
+  savePosition(positionSec);
+  // Scrubbing a restored session before pressing play has to move where that
+  // play will start from, or the drag would be undone the moment it took.
+  if (pendingResume) {
+    pendingResume = { ...pendingResume, positionSec };
+    publishQueue();
+  }
+}
+
+/** Moves playback, and remembers where to, for every seek in the app. */
+export async function seekTo(positionSec: number): Promise<void> {
+  notePlaybackPosition(positionSec);
+  await TrackPlayer.seekTo(positionSec);
 }
 
 async function resolvePlayableUrl(track: TrackSummary): Promise<{ url: string; mimeType: string }> {
@@ -208,6 +471,9 @@ async function confirmPlaying(): Promise<boolean> {
 
 /** Remote play must work after a failure too: recover instead of replaying a dead URL. */
 export async function playOrRecover(): Promise<void> {
+  // Covers the lock screen and the remote as well as the in-app buttons: after
+  // a cold start there is nothing loaded to play, only a queue to pick back up.
+  if (await resumePending()) return;
   const { state } = await TrackPlayer.getPlaybackState();
   if (state === State.Error && (await recoverFromPlaybackError())) return;
   await TrackPlayer.play();
@@ -231,10 +497,16 @@ export interface PlayOptions {
   /** The list this track came from, so next/previous have somewhere to go. */
   queue?: TrackSummary[];
   index?: number;
+  /** Where to start, for picking a track back up where it was left. */
+  startAtSec?: number;
   onDiagnostic?: (message: string) => void;
 }
 
 export async function playTrack(track: TrackSummary, options: PlayOptions = {}): Promise<void> {
+  // Playing is reachable from screens that never mount the tabs which kick off
+  // setup - a cold start straight into a playlist, or a remote command - and
+  // the native player has to exist before it will take a track.
+  await setupPlayer();
   const { onDiagnostic } = options;
   if (options.queue) {
     queue = options.queue;
@@ -243,14 +515,28 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
     queue = [track];
     queueIndex = 0;
   }
+  // Anything reaching here is a deliberate choice of track, which supersedes
+  // whatever the last session left waiting.
+  pendingResume = null;
+  const startAtSec = options.startAtSec ?? 0;
   resolving = true;
   publishQueue();
   currentTrack = track;
-  lastKnownPosition = 0;
-  lastRecoveryPosition = 0;
+  lastKnownPosition = startAtSec;
+  lastRecoveryPosition = startAtSec;
   recoveryAttempts = 0;
+  // The queue or the position in it has moved, so the shuffled order that was
+  // laid over the old one no longer describes anything.
+  if (options.queue) rebuildPlayOrder();
+  saveQueue();
+  savePosition(startAtSec);
+  // Neither is awaited and neither can fail: a record of what was played, and
+  // the code the recording is known by elsewhere, are both worth less than a
+  // moment of the wait before a song starts.
+  notePlayed(track);
+  noteCurrentTrack(track);
   try {
-    await loadAndPlay(track, onDiagnostic);
+    await loadAndPlay(track, onDiagnostic, startAtSec);
   } finally {
     resolving = false;
     publishQueue();
@@ -259,7 +545,8 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
 
 async function loadAndPlay(
   track: TrackSummary,
-  onDiagnostic: PlayOptions['onDiagnostic']
+  onDiagnostic: PlayOptions['onDiagnostic'],
+  startAtSec = 0
 ): Promise<void> {
   const stream = await resolveStream(track.videoId);
 
@@ -297,6 +584,10 @@ async function loadAndPlay(
     artwork: artworkUrl(track.thumbnailUrl, FULL_ART_PX),
     duration: track.durationSeconds,
   });
+  // Seeking before play, while the item is still paused, for the same reason
+  // the recovery path does: seeking a freshly loaded item that is already
+  // playing reads to SwiftAudioEx as an external pause and stops it.
+  if (startAtSec > 1) await TrackPlayer.seekTo(startAtSec);
   await TrackPlayer.play();
 }
 
@@ -306,23 +597,233 @@ export { Event };
 // what every music player does and what a remote double-press expects.
 const RESTART_THRESHOLD_SECONDS = 3;
 
+/** Off unless a single track is on loop, which the player can do by itself. */
+function applyNativeRepeat(): void {
+  TrackPlayer.setRepeatMode(
+    repeatSetting === 'one' ? RepeatMode.Track : RepeatMode.Off
+  ).catch(() => {});
+}
+
+export function setRepeat(mode: RepeatSetting): void {
+  repeatSetting = mode;
+  try {
+    localStore.set(REPEAT_KEY, mode);
+  } catch {
+    // Forgetting the setting is not a reason to refuse to change it.
+  }
+  applyNativeRepeat();
+  publishQueue();
+}
+
+/**
+ * Turns shuffle on or off.
+ *
+ * Turning it on reshuffles from whatever is playing, so the song in the ear
+ * stays there and everything after it is new. Turning it off drops back to the
+ * queue's own order, carrying on from the same song.
+ */
+export function setShuffle(on: boolean): void {
+  shuffleOn = on;
+  try {
+    localStore.set(SHUFFLE_KEY, on ? 'on' : 'off');
+  } catch {
+    // Forgetting the setting is not a reason to refuse to change it.
+  }
+  rebuildPlayOrder();
+  publishQueue();
+}
+
+export function toggleShuffle(): void {
+  setShuffle(!shuffleOn);
+}
+
+/**
+ * A sleep timer, as a moment to stop at rather than a countdown to run down.
+ *
+ * Deliberately not persisted: a timer is about this evening, and an app opened
+ * the next morning that stops playing after twenty minutes for reasons nobody
+ * remembers setting is a bug as far as anyone using it is concerned.
+ */
+let sleepAt: number | null = null;
+let sleepAfterTrack = false;
+let sleepHandle: ReturnType<typeof setTimeout> | null = null;
+
+function clearSleepHandle(): void {
+  if (sleepHandle) clearTimeout(sleepHandle);
+  sleepHandle = null;
+}
+
+/** Minutes from now, or null to cancel. */
+export function setSleepTimer(minutes: number | null): void {
+  clearSleepHandle();
+  sleepAfterTrack = false;
+  if (minutes == null) {
+    sleepAt = null;
+    publishQueue();
+    return;
+  }
+  sleepAt = Date.now() + minutes * 60_000;
+  sleepHandle = setTimeout(() => {
+    sleepHandle = null;
+    sleepAt = null;
+    publishQueue();
+    TrackPlayer.pause().catch(() => {});
+  }, minutes * 60_000);
+  publishQueue();
+}
+
+/**
+ * Stop once this song finishes, which is what someone half asleep usually
+ * means - a timer that cuts off mid-song is the thing that wakes them up.
+ */
+export function setSleepAfterTrack(on: boolean): void {
+  clearSleepHandle();
+  sleepAt = null;
+  sleepAfterTrack = on;
+  publishQueue();
+}
+
+export function clearSleepTimer(): void {
+  clearSleepHandle();
+  sleepAt = null;
+  sleepAfterTrack = false;
+  publishQueue();
+}
+
+/** Off, then the whole queue, then the one track, the way a player's does. */
+export function cycleRepeat(): void {
+  setRepeat(repeatSetting === 'off' ? 'queue' : repeatSetting === 'queue' ? 'one' : 'off');
+}
+
+/**
+ * Asked for the next track. A press of the button, so a track on loop is
+ * skipped past rather than started again - the loop is for when a track ends
+ * on its own, and someone pressing next wants to move.
+ */
 export async function skipToNextTrack(): Promise<void> {
-  if (queueIndex < 0 || queueIndex >= queue.length - 1) return;
+  if (queueIndex < 0 || !queue.length) return;
+  if (shuffleOn) {
+    const next = playOrder[orderPosition() + 1];
+    if (next != null) {
+      await playTrack(queue[next], { queue, index: next });
+      return;
+    }
+    // The end of the shuffled order. A loop gets a fresh shuffle rather than
+    // the same order over again, which is what makes it a loop worth having.
+    if (repeatSetting === 'off') return;
+    const first = shuffled(queue.map((_track, index) => index))[0] ?? 0;
+    await playTrack(queue[first], { queue, index: first });
+    return;
+  }
   const next = queueIndex + 1;
-  await playTrack(queue[next], { queue, index: next });
+  if (next < queue.length) {
+    await playTrack(queue[next], { queue, index: next });
+    return;
+  }
+  // Off the end. Only a loop has anywhere left to go.
+  if (repeatSetting === 'off') return;
+  await playTrack(queue[0], { queue, index: 0 });
+}
+
+/**
+ * A track finished by itself. Normally the player loops a single track without
+ * ever reporting an end, so the check here is what covers it if that setting
+ * did not take.
+ */
+export async function advanceToNextTrack(): Promise<void> {
+  // Checked before the repeat setting, which would otherwise start the same
+  // song again and never let the timer fire.
+  if (sleepAfterTrack) {
+    sleepAfterTrack = false;
+    publishQueue();
+    await TrackPlayer.pause().catch(() => {});
+    return;
+  }
+  if (repeatSetting === 'one' && queue[queueIndex]) {
+    await playTrack(queue[queueIndex], { queue, index: queueIndex });
+    return;
+  }
+  await skipToNextTrack();
 }
 
 export async function skipToPreviousTrack(): Promise<void> {
   const { position } = await TrackPlayer.getProgress().catch(() => ({ position: 0 }) as any);
-  if (position > RESTART_THRESHOLD_SECONDS || queueIndex <= 0) {
-    await TrackPlayer.seekTo(0);
+  // Shuffled, "back" means back through what was actually played, which is not
+  // the row above in the list.
+  const previous = shuffleOn ? playOrder[orderPosition() - 1] : queueIndex - 1;
+  if (position > RESTART_THRESHOLD_SECONDS || previous == null || previous < 0) {
+    await seekTo(0);
     return;
   }
-  const previous = queueIndex - 1;
   await playTrack(queue[previous], { queue, index: previous });
 }
 
 /** Plays a specific entry of the current queue, for tapping a row in it. */
+/**
+ * Puts a song at the end of the queue.
+ *
+ * With nothing playing there is no queue to add to, so it starts instead -
+ * which is what "add to queue" means when the queue is empty.
+ */
+export async function addToQueue(track: TrackSummary): Promise<void> {
+  if (queueIndex < 0 || !queue.length) {
+    await playTrack(track, { queue: [track], index: 0 });
+    return;
+  }
+  queue = [...queue, track];
+  // Appended to the shuffled order too, rather than reshuffling: a song added
+  // by hand is one someone wants next-ish, not one to scatter.
+  if (shuffleOn && playOrder.length) playOrder = [...playOrder, queue.length - 1];
+  saveQueue();
+  publishQueue();
+}
+
+/**
+ * Reorders the queue around whatever is playing.
+ *
+ * The new index of the playing track is worked out from the move rather than
+ * looked up by id, because a queue may legitimately hold the same song twice
+ * and a search would find the wrong one of them.
+ */
+export function reorderQueue(tracks: TrackSummary[], from: number, to: number): void {
+  if (from === to || from < 0 || to < 0) return;
+  queue = tracks;
+  queueIndex = indexAfterMove(queueIndex, from, to);
+  // Every index in the shuffled order pointed into the old arrangement.
+  rebuildPlayOrder();
+  saveQueue();
+  publishQueue();
+}
+
+/** Where an index ends up once the item at `from` is dropped in at `to`. */
+export function indexAfterMove(index: number, from: number, to: number): number {
+  if (index < 0) return index;
+  if (index === from) return to;
+  if (from < index && index <= to) return index - 1;
+  if (to <= index && index < from) return index + 1;
+  return index;
+}
+
+/**
+ * Takes one song out of the queue.
+ *
+ * Not the one playing: removing that would mean deciding whether to stop, skip
+ * or carry on playing something no longer in the list, and none of those is
+ * what "remove" means. The row for it offers no such action.
+ */
+export function removeFromQueue(index: number): void {
+  if (index < 0 || index >= queue.length || index === queueIndex) return;
+  queue = queue.filter((_track, at) => at !== index);
+  if (index < queueIndex) queueIndex -= 1;
+  // Mended rather than reshuffled: every index above the gap slides down by
+  // one, and what was coming next stays coming next.
+  if (shuffleOn && playOrder.length) {
+    playOrder = playOrder.filter((at) => at !== index).map((at) => (at > index ? at - 1 : at));
+  }
+  saveQueue();
+  publishQueue();
+}
+
 export async function playQueueIndex(index: number): Promise<void> {
   if (index < 0 || index >= queue.length || index === queueIndex) return;
   await playTrack(queue[index], { queue, index });

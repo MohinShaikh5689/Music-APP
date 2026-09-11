@@ -17,12 +17,30 @@ let nextRequestId = 0;
 let webviewRef: WebView | null = null;
 let isReady = false;
 let readyWaiters: (() => void)[] = [];
+/**
+ * Bumped every time the page finishes loading.
+ *
+ * The WebView can load more than once in a session - the system can discard
+ * its content process under memory pressure and reload it, and a dev client
+ * reload does the same - and everything anything had defined on `globalThis`
+ * goes with it. Nothing about the bridge itself shows that: it is still
+ * mounted and still ready. Callers that keep state inside the page compare
+ * this against what they built it in, which is the only way to tell a live
+ * VM from one that quietly went away.
+ */
+let generation = 0;
 
 export function setWebViewRef(ref: WebView | null): void {
   webviewRef = ref;
 }
 
+/** Which page load the WebView is on. See `generation` above. */
+export function getBridgeGeneration(): number {
+  return generation;
+}
+
 export function markBridgeReady(): void {
+  generation += 1;
   isReady = true;
   readyWaiters.forEach((resolve) => resolve());
   readyWaiters = [];

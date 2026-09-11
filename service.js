@@ -1,9 +1,12 @@
 import { AppState } from 'react-native';
 import TrackPlayer, { Event, State } from 'react-native-track-player';
 import {
+  advanceToNextTrack,
+  notePlaybackPosition,
   notePlaybackProgress,
   playOrRecover,
   recoverFromPlaybackError,
+  seekTo,
   skipToNextTrack,
   skipToPreviousTrack,
 } from './src/lib/player';
@@ -16,6 +19,14 @@ module.exports = async function playbackService() {
   TrackPlayer.addEventListener(Event.RemotePause, () => {
     console.log('RemotePause received');
     TrackPlayer.pause().catch((err) => console.error('RemotePause -> pause() failed', err));
+  });
+  // The lock screen and Dynamic Island scrubbers report where the user let go
+  // rather than seeking themselves, so nothing moves until we act on it.
+  TrackPlayer.addEventListener(Event.RemoteSeek, (e) => {
+    // Recorded here rather than left to the progress events: those only tick
+    // while the player is playing, so a scrub made while paused would be gone
+    // if the app were killed before playback resumed.
+    seekTo(e.position).catch((err) => console.error('RemoteSeek failed', err));
   });
   TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, (e) => {
     notePlaybackProgress(e.position);
@@ -31,6 +42,9 @@ module.exports = async function playbackService() {
       `PlaybackState ${e.state} pos=${position.toFixed(1)} buffered=${buffered.toFixed(1)} dur=${duration.toFixed(1)} app=${AppState.currentState}` +
         (e.error ? ` error=${JSON.stringify(e.error)}` : '')
     );
+    // A pause is the last position anyone will report until playback starts
+    // again, so pin the resume point to it instead of to the last tick before.
+    if (e.state === State.Paused && position >= 0) notePlaybackPosition(position);
     if (e.state === State.Error) {
       // googlevideo stops serving a URL after a few requests; a fresh URL
       // has a fresh budget. Re-resolve and resume from the last position.
@@ -49,9 +63,10 @@ module.exports = async function playbackService() {
   TrackPlayer.addEventListener(Event.RemotePrevious, () => {
     skipToPreviousTrack().catch((err) => console.error('RemotePrevious failed', err));
   });
-  // Roll on to the next track instead of stopping at the end of each one.
+  // Roll on to the next track instead of stopping at the end of each one,
+  // or start the same one again where the repeat setting says so.
   TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
-    skipToNextTrack().catch((err) => console.error('Auto-advance failed', err));
+    advanceToNextTrack().catch((err) => console.error('Auto-advance failed', err));
   });
   TrackPlayer.addEventListener(Event.RemoteStop, () => TrackPlayer.stop());
 };
