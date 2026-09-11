@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { GlassSurface } from '@/components/glass-surface';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -211,22 +212,25 @@ export function PlaylistImportSheet({
               ones are matched by name, which takes a while for a long one.
             </ThemedText>
 
-            <TextInput
-              value={link}
-              onChangeText={setLink}
-              onSubmitEditing={run}
-              editable={!busy}
-              placeholder="Spotify or YouTube playlist link"
-              placeholderTextColor={theme.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="go"
-              style={[
-                styles.input,
-                { backgroundColor: theme.backgroundElement, color: theme.text },
-              ]}
-            />
+            {/* The field's own fill is the glass. A TextInput cannot be one
+                itself - the effect is a view, and the text has to sit on top
+                of it - so the glass is the frame and the input inside it is
+                left transparent. */}
+            <GlassSurface style={styles.field}>
+              <TextInput
+                value={link}
+                onChangeText={setLink}
+                onSubmitEditing={run}
+                editable={!busy}
+                placeholder="Spotify or YouTube playlist link"
+                placeholderTextColor={theme.textSecondary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="go"
+                style={[styles.input, { color: theme.text }]}
+              />
+            </GlassSurface>
 
             {error ? (
               <ThemedText type="small" style={{ color: theme.danger }}>
@@ -282,31 +286,29 @@ export function PlaylistImportSheet({
                   give nothing access to your Spotify account. They also speed up identifying the
                   song that is playing, which is what Music Haptics needs.
                 </ThemedText>
-                <TextInput
-                  value={clientId}
-                  onChangeText={setClientId}
-                  placeholder="Client ID"
-                  placeholderTextColor={theme.textSecondary}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[
-                    styles.input,
-                    { backgroundColor: theme.backgroundElement, color: theme.text },
-                  ]}
-                />
-                <TextInput
-                  value={clientSecret}
-                  onChangeText={setClientSecret}
-                  placeholder="Client secret"
-                  placeholderTextColor={theme.textSecondary}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry
-                  style={[
-                    styles.input,
-                    { backgroundColor: theme.backgroundElement, color: theme.text },
-                  ]}
-                />
+                <GlassSurface style={styles.field}>
+                  <TextInput
+                    value={clientId}
+                    onChangeText={setClientId}
+                    placeholder="Client ID"
+                    placeholderTextColor={theme.textSecondary}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.input, { color: theme.text }]}
+                  />
+                </GlassSurface>
+                <GlassSurface style={styles.field}>
+                  <TextInput
+                    value={clientSecret}
+                    onChangeText={setClientSecret}
+                    placeholder="Client secret"
+                    placeholderTextColor={theme.textSecondary}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    style={[styles.input, { color: theme.text }]}
+                  />
+                </GlassSurface>
                 <Pressable
                   onPress={saveKeys}
                   hitSlop={8}
@@ -378,8 +380,13 @@ const styles = StyleSheet.create({
     lineHeight: 28,
     fontWeight: '700',
   },
-  input: {
+  field: {
     borderRadius: Spacing.two + 2,
+    // The glass draws to its own bounds; without this the text would sit on
+    // top of square corners.
+    overflow: 'hidden',
+  },
+  input: {
     paddingHorizontal: Spacing.three,
     height: 44,
     fontSize: 16,
