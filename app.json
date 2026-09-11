@@ -15,6 +15,11 @@
           "audio"
         ],
         "MusicHapticsSupported": true
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.mohin.tactus"
+        ]
       }
     },
     "android": {
@@ -61,7 +66,8 @@
           ]
         }
       ],
-      "react-native-quick-crypto"
+      "react-native-quick-crypto",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

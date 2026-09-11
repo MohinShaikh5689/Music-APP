@@ -4,6 +4,7 @@ import {
   advanceToNextTrack,
   notePlaybackPosition,
   notePlaybackProgress,
+  syncWidget,
   playOrRecover,
   recoverFromPlaybackError,
   seekTo,
@@ -29,12 +30,17 @@ module.exports = async function playbackService() {
     seekTo(e.position).catch((err) => console.error('RemoteSeek failed', err));
   });
   TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, (e) => {
-    notePlaybackProgress(e.position);
+    // The duration goes along with it because the player's reading of it is
+    // not always to be believed - see trustedDuration in lib/player.
+    notePlaybackProgress(e.position, e.duration);
   });
   // Diagnostics: the native side maps every AVPlayer failure to a fixed
   // string, so the *context* is the only clue we get from JS - which state
   // transition, at what position, foreground or background.
   TrackPlayer.addEventListener(Event.PlaybackState, async (e) => {
+    // The home screen follows whatever the player is actually doing, which is
+    // the only place that knows about a pause from a headphone button.
+    syncWidget(e.state === State.Playing);
     const { position, buffered, duration } = await TrackPlayer.getProgress().catch(() => ({
       position: -1, buffered: -1, duration: -1,
     }));

@@ -22,4 +22,11 @@ export type {
   HomeShelf,
   StreamResolution,
 } from './api';
+/**
+ * The web build's backend has no radio endpoint, so a queue there simply ends.
+ * Declared rather than left out so the player can be written once.
+ */
+export async function getRadioTracks(_videoId: string) {
+  return [];
+}
 export type { Lyrics, SyncedLine } from './lyrics';
