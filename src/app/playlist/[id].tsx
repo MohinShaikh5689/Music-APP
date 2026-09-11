@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ColorTint } from '@/components/color-tint';
 import { DraggableTrackList } from '@/components/draggable-track-list';
 import { GlassSurface } from '@/components/glass-surface';
+import { ProgressRing } from '@/components/progress-ring';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -41,7 +42,7 @@ import type { TrackSummary } from '@/lib/music';
 import { useAuth } from '@/lib/auth';
 import { suggestCoverUrl } from '@/lib/cover-suggest';
 import { getLikedPlaylistId, refreshLikes } from '@/lib/likes';
-import { addToQueue, playTrack } from '@/lib/player';
+import { addToQueue, getQueueSnapshot, playTrack, subscribeToQueue } from '@/lib/player';
 import { shuffled } from '@/lib/shuffle';
 import {
   adoptCover,
@@ -84,6 +85,23 @@ export default function PlaylistPage() {
   const listBottomPadding = useListBottomPadding(false);
   const downloads = useDownloads();
   const offline = playlistDownloadState(downloads, playlistId, tracks ?? []);
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  /**
+   * The row to mark as playing.
+   *
+   * Matched on the song rather than on where the queue happens to be, because
+   * a playlist can be playing from anywhere - shuffled, or queued up song by
+   * song - and what someone looking at this page wants to know is which of
+   * these songs is the one they can hear.
+   */
+  const playingVideoId = queue.tracks[queue.index]?.videoId;
+  // Rebuilt only when what is on disk changes, not on every progress tick.
+  const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
+  const currentIndex = useMemo(
+    () =>
+      playingVideoId ? (tracks ?? []).findIndex((t) => t.videoId === playingVideoId) : -1,
+    [tracks, playingVideoId]
+  );
 
   useEffect(() => {
     if (!playlistId) return;
@@ -450,7 +468,12 @@ export default function PlaylistPage() {
             pressed && styles.pressed,
           ]}>
           {offline.working ? (
-            <ProgressRing fraction={offline.fraction} colour={theme.accent} />
+            <ProgressRing
+              fraction={offline.fraction}
+              size={24}
+              colour={theme.accent}
+              trackColour={theme.accent + '33'}
+            />
           ) : (
             <SymbolView
               name={{
@@ -517,6 +540,10 @@ export default function PlaylistPage() {
 
         <DraggableTrackList
           tracks={tracks ?? []}
+          currentIndex={currentIndex}
+          downloadedIds={downloadedIds}
+          downloadingId={downloads.active?.videoId}
+          downloadProgress={downloads.progress}
           onPlay={onPlay}
           onShowActions={setActionsFor}
           onReorder={onReorder}
@@ -722,17 +749,6 @@ const styles = StyleSheet.create({
     gap: Spacing.one,
     paddingTop: 2,
   },
-  ring: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringFill: {
-    borderRadius: 2,
-  },
   stamp: {
     textAlign: 'center',
     paddingTop: 2,
@@ -829,24 +845,21 @@ const styles = StyleSheet.create({
 });
 
 /**
- * A square growing inside a circle, which is as much of a progress ring as is
- * worth drawing without a drawing library. It only has to say "this is moving
- * and this is how far", and at 22 points across a real arc would say no more.
+ * The one line under the song count that says where this playlist stands.
+ *
+ * While it runs it names the song rather than only counting, because a count
+ * that moves once a minute on a long playlist reads as something stuck. The
+ * percentage moves several times a second underneath it, so between the two
+ * there is always something saying the download is alive.
  */
-function ProgressRing({ fraction, colour }: { fraction: number; colour: string }) {
-  const side = Math.max(4, Math.round(14 * Math.min(1, Math.max(0, fraction))));
-  return (
-    <View style={[styles.ring, { borderColor: colour + '55' }]}>
-      <View style={[styles.ringFill, { width: side, height: side, backgroundColor: colour }]} />
-    </View>
-  );
-}
-
-/** The one line under the song count that says where this playlist stands. */
 function offlineLabel(offline: PlaylistDownloadState): string | null {
   if (!offline.wanted) return null;
   if (offline.working) {
-    return `Downloading ${Math.min(offline.have + 1, offline.total)} of ${offline.total}`;
+    const done = `${Math.min(offline.have + 1, offline.total)} of ${offline.total}`;
+    const percent = `${Math.round(offline.fraction * 100)}%`;
+    return offline.activeTitle
+      ? `${percent} · ${done} · ${offline.activeTitle}`
+      : `${percent} · ${done}`;
   }
   if (offline.failed) {
     return offline.failed === 1

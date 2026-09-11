@@ -18,11 +18,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
+import { ProgressRing } from '@/components/progress-ring';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { useDownloads } from '@/hooks/use-downloads';
+import { playlistDownloadState } from '@/lib/downloads';
 import { useTheme } from '@/hooks/use-theme';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
 
@@ -194,19 +196,10 @@ export default function LibraryScreen() {
                 </ThemedText>
               </View>
               {/* Says which playlists will play with no signal, without
-                  having to open each one to find out. */}
-              {item.id in downloads.playlists ? (
-                <SymbolView
-                  name={{
-                    ios: 'arrow.down.circle.fill',
-                    android: 'download_done',
-                    web: 'download_done',
-                  }}
-                  size={16}
-                  tintColor={theme.accent}
-                  fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
-                />
-              ) : null}
+                  having to open each one to find out - and while one is being
+                  fetched, how far along it is, so leaving this page does not
+                  mean losing sight of it. */}
+              <PlaylistOfflineMark playlistId={item.id} downloads={downloads} />
               <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
                 size={14}
@@ -324,6 +317,40 @@ export default function LibraryScreen() {
 
       <MiniPlayer />
     </ThemedView>
+  );
+}
+
+/** Either a ring that fills, or the mark of a playlist already on the phone. */
+function PlaylistOfflineMark({
+  playlistId,
+  downloads,
+}: {
+  playlistId: string;
+  downloads: ReturnType<typeof useDownloads>;
+}) {
+  const theme = useTheme();
+  // No song list to hand on this page; the ids the playlist asked for are the
+  // ones stored beside the files, which is what makes this readable offline.
+  const offline = playlistDownloadState(downloads, playlistId, []);
+  if (!offline.wanted) return null;
+  if (offline.working) {
+    return (
+      <ProgressRing
+        fraction={offline.fraction}
+        size={18}
+        thickness={2}
+        colour={theme.accent}
+        trackColour={theme.accent + '33'}
+      />
+    );
+  }
+  return (
+    <SymbolView
+      name={{ ios: 'arrow.down.circle.fill', android: 'download_done', web: 'download_done' }}
+      size={16}
+      tintColor={offline.failed ? theme.danger : theme.accent}
+      fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
+    />
   );
 }
 
