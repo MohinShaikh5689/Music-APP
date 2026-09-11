@@ -77,6 +77,10 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
             {track.thumbnailUrl ? (
               <Image
                 source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+                // The bar keeps one image view across every track that plays, so
+                // without this a slow or failed load leaves the last track's
+                // artwork showing beside the new track's name.
+                recyclingKey={track.videoId}
                 contentFit="cover"
                 style={styles.art}
               />
@@ -131,7 +135,9 @@ const styles = StyleSheet.create({
   bar: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    borderRadius: Spacing.three,
+    // A capsule rather than a rounded rectangle. Half the bar's own height, so
+    // it stays a true capsule if the artwork size ever changes.
+    borderRadius: MINI_PLAYER_HEIGHT / 2,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.2,
@@ -148,7 +154,10 @@ const styles = StyleSheet.create({
   art: {
     width: MINI_ART_SIZE,
     height: MINI_ART_SIZE,
-    borderRadius: Spacing.one + 2,
+    // Circular, which is what a capsule wants at its ends: with the bar's
+    // padding either side, the artwork ends up concentric with the capsule's
+    // own arc instead of having its corners clipped by it.
+    borderRadius: MINI_ART_SIZE / 2,
   },
   text: {
     flex: 1,

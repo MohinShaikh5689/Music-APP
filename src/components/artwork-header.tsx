@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, useWindowDimensions } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { FULL_FADE_GRADIENT_URI } from '@/components/backdrop-gradient';
 
@@ -8,8 +9,14 @@ import { FULL_FADE_GRADIENT_URI } from '@/components/backdrop-gradient';
 const WIDE_ASPECT = 16 / 9;
 /** The share of the picture that dissolves into the page's colour. */
 const DISSOLVE = 0.45;
-/** Until the page has been measured. */
-const MIN_TINT_HEIGHT = 560;
+/**
+ * The colour is read from the picture, so it can only arrive after it. Fading
+ * it in makes that a bloom rather than a slab of colour appearing under an
+ * image that was already sitting there.
+ */
+const TINT_FADE_MS = 420;
+
+const AnimatedImage = Animated.createAnimatedComponent(Image);
 
 interface ArtworkHeaderProps {
   uri?: string;
@@ -33,6 +40,10 @@ export function ArtworkHeader({ uri, tint, pageHeight }: ArtworkHeaderProps) {
   // loads - `cover` would crop the image this is meant to show whole.
   const [aspect, setAspect] = useState(WIDE_ASPECT);
   const [height, setHeight] = useState(0);
+  // A short page - a folded-up song list, or an artist with few releases - left
+  // the colour ending in mid-air with plain background under it. Reaching at
+  // least the bottom of the screen is what stops that being visible as a seam.
+  const { height: screenHeight } = useWindowDimensions();
 
   if (!uri) return null;
 
@@ -50,19 +61,21 @@ export function ArtworkHeader({ uri, tint, pageHeight }: ArtworkHeaderProps) {
 
       {tint && height ? (
         <>
-          <Image
+          <AnimatedImage
+            entering={FadeIn.duration(TINT_FADE_MS)}
             source={{ uri: FULL_FADE_GRADIENT_URI }}
             contentFit="fill"
             tintColor={tint}
             style={[styles.dissolve, { top: height * (1 - DISSOLVE), height: height * DISSOLVE }]}
           />
-          <Image
+          <AnimatedImage
+            entering={FadeIn.duration(TINT_FADE_MS)}
             source={{ uri: FULL_FADE_GRADIENT_URI }}
             contentFit="fill"
             tintColor={tint}
             style={[
               styles.pageTint,
-              { top: height, height: Math.max(MIN_TINT_HEIGHT, pageHeight - height) },
+              { top: height, height: Math.max(screenHeight, pageHeight) - height },
             ]}
           />
         </>

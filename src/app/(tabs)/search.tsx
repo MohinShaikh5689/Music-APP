@@ -6,18 +6,22 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } f
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
+import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ArtistRow } from '@/components/artist-row';
+import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { searchArtists, searchTracks, type ArtistSummary, type TrackSummary } from '@/lib/music';
-import { getQueueSnapshot, playTrack, setupPlayer, subscribeToQueue } from '@/lib/player';
+import { addToQueue, getQueueSnapshot, playTrack, setupPlayer, subscribeToQueue } from '@/lib/player';
 
 const ROW_ART_SIZE = 52;
+const SEARCH_BAR_HEIGHT = 40;
 
 const SCOPES = [
   { key: 'songs', label: 'Songs' },
@@ -33,6 +37,10 @@ export default function SearchScreen() {
   const [artists, setArtists] = useState<ArtistSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
+  // Kept apart from actionsFor: the menu closes as the picker opens, so one
+  // piece of state cannot hold both.
+  const [savingToPlaylist, setSavingToPlaylist] = useState<TrackSummary | null>(null);
   const playbackState = usePlaybackState();
   // Derived from the queue rather than set when a row is tapped: auto-advance
   // at the end of a track and the remote/Dynamic Island skip buttons change
@@ -113,6 +121,28 @@ export default function SearchScreen() {
     []
   );
 
+  /** The row menu. Closed before anything happens, so nothing acts behind it. */
+  const trackActions: TrackAction[] = [
+    {
+      key: 'queue',
+      label: 'Add to queue',
+      icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
+      onPress: (song) => {
+        setActionsFor(null);
+        addToQueue(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
+      key: 'playlist',
+      label: 'Save to playlist',
+      icon: { ios: 'plus.rectangle.on.folder', android: 'playlist_add', web: 'playlist_add' },
+      onPress: (song) => {
+        setActionsFor(null);
+        setSavingToPlaylist(song);
+      },
+    },
+  ];
+
   // Nothing reserves space for the tab bar or the mini player in the layout:
   // the list runs to the bottom of the screen and scrolls behind them, and
   // only its *content* is padded so the last row can still be scrolled up.
@@ -123,7 +153,7 @@ export default function SearchScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ThemedText style={styles.title}>Search</ThemedText>
 
-        <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
+        <GlassSurface style={styles.searchBar}>
           <SymbolView
             name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
             size={17}
@@ -156,7 +186,7 @@ export default function SearchScreen() {
               />
             </Pressable>
           ) : null}
-        </View>
+        </GlassSurface>
 
         {displayedError && (
           <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
@@ -170,22 +200,20 @@ export default function SearchScreen() {
           {SCOPES.map((option) => {
             const selected = option.key === scope;
             return (
-              <Pressable
+              <GlassSurface
                 key={option.key}
-                onPress={() => onSelectScope(option.key)}
-                style={({ pressed }) => [
-                  styles.scopeChip,
-                  {
-                    backgroundColor: selected ? theme.accent : theme.backgroundElement,
-                  },
-                  pressed && styles.pressed,
-                ]}>
-                <ThemedText
-                  type="smallBold"
-                  style={{ color: selected ? theme.accentText : theme.text }}>
-                  {option.label}
-                </ThemedText>
-              </Pressable>
+                style={styles.scopeChip}
+                tintColor={selected ? theme.accent : undefined}>
+                <Pressable
+                  onPress={() => onSelectScope(option.key)}
+                  style={({ pressed }) => [styles.scopeChipFill, pressed && styles.pressed]}>
+                  <ThemedText
+                    type="smallBold"
+                    style={{ color: selected ? theme.accentText : theme.text }}>
+                    {option.label}
+                  </ThemedText>
+                </Pressable>
+              </GlassSurface>
             );
           })}
         </View>
@@ -284,12 +312,36 @@ export default function SearchScreen() {
                       {duration}
                     </ThemedText>
                   )}
+                  <Pressable
+                    onPress={() => setActionsFor(item)}
+                    hitSlop={10}
+                    accessibilityLabel={`More options for ${item.title}`}
+                    style={({ pressed }) => pressed && styles.pressed}>
+                    <SymbolView
+                      name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                      size={18}
+                      tintColor={theme.textSecondary}
+                      fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                    />
+                  </Pressable>
                 </Pressable>
               );
             }}
           />
         )}
       </SafeAreaView>
+
+      <TrackActionsSheet
+        track={actionsFor}
+        actions={trackActions}
+        onClose={() => setActionsFor(null)}
+      />
+
+      <AddToPlaylistSheet
+        visible={!!savingToPlaylist}
+        track={savingToPlaylist}
+        onClose={() => setSavingToPlaylist(null)}
+      />
 
       <MiniPlayer />
     </ThemedView>
@@ -318,9 +370,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-    borderRadius: Spacing.two + 2,
-    paddingHorizontal: Spacing.two + 2,
-    height: 40,
+    // A capsule, matching the scope chips below it and the mini player.
+    borderRadius: SEARCH_BAR_HEIGHT / 2,
+    // Wider than a square-cornered field needed: the content has to clear the
+    // curve at each end rather than sitting against it.
+    paddingHorizontal: Spacing.three,
+    height: SEARCH_BAR_HEIGHT,
+    // The glass draws its own rounded material; without this the corners of
+    // whatever sits inside it square it off again.
+    overflow: 'hidden',
   },
   input: {
     flex: 1,
@@ -341,6 +399,11 @@ const styles = StyleSheet.create({
   },
   scopeChip: {
     borderRadius: 999,
+    overflow: 'hidden',
+  },
+  // The padding lives on the pressable inside the glass, so the whole chip is
+  // the tap target rather than just the label.
+  scopeChipFill: {
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one + 2,
   },
