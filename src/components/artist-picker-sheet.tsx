@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { GlassSurface } from '@/components/glass-surface';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
@@ -86,6 +86,10 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
     <Modal
       visible={visible}
       animationType="slide"
+      // Transparent so the glass below has the page behind it to work from.
+      // Opaque, it would be sampling the system's own empty backdrop and come
+      // out as flat grey.
+      transparent
       onRequestClose={onClose}
       // Cleared as it opens rather than in an effect, which would be setting
       // state as the effect runs.
@@ -94,7 +98,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
         setResults([]);
         setError(null);
       }}>
-      <ThemedView style={styles.container}>
+      <GlassSurface style={styles.container}>
         <View style={[styles.body, { paddingTop: insets.top + Spacing.two }]}>
           <View style={styles.header}>
             <ThemedText style={styles.title}>Artists you like</ThemedText>
@@ -108,7 +112,10 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
             Your home page is built from these.
           </ThemedText>
 
-          <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
+          {/* The frame is the glass and the input inside it is left clear: the
+              effect is a view, and text has to sit on top of it rather than
+              inside it. */}
+          <GlassSurface style={styles.searchBar}>
             <SymbolView
               name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
               size={17}
@@ -126,7 +133,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
               style={[styles.input, { color: theme.text }]}
             />
             {searching ? <ActivityIndicator size="small" color={theme.textSecondary} /> : null}
-          </View>
+          </GlassSurface>
 
           {error ? (
             <ThemedText type="small" style={{ color: theme.danger }}>
@@ -181,7 +188,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
             );
           }}
         />
-      </ThemedView>
+      </GlassSurface>
     </Modal>
   );
 }
@@ -208,6 +215,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   searchBar: {
+    overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,

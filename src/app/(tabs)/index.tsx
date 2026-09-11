@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -20,8 +20,8 @@ import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
 import { listFavouriteArtists } from '@/lib/favourites';
+import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib/history';
 import {
-  getAlbumTracks,
   getArtist,
   getHomeFeed,
   getYouTubePlaylistTracks,
@@ -34,8 +34,12 @@ import { listPlaylists, type Playlist } from '@/lib/playlists';
 import { playTrack, setupPlayer } from '@/lib/player';
 
 const CARD = 148;
+/** The cover on a playlist tile, which sets the tile's height too. */
+const TILE_ART = 56;
 /** Each shelf is an artist page fetch, so the home page does not open twenty. */
 const MAX_ARTIST_SHELVES = 6;
+/** Enough to browse sideways through, short of a shelf nobody reaches the end of. */
+const MAX_SIMILAR_ARTISTS = 20;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -54,6 +58,9 @@ export default function HomeScreen() {
     items: Playlist[];
   } | null>(null);
   const [artistShelves, setArtistShelves] = useState<Record<string, TrackSummary[]>>({});
+  // Who each picked artist leads to. Filled from the same fetch as the shelf
+  // above, so the suggestions cost no requests of their own.
+  const [similarByArtist, setSimilarByArtist] = useState<Record<string, ArtistSummary[]>>({});
   const [picking, setPicking] = useState(false);
   // Bumped by a pull, which is what every fetch on this page hangs off.
   const [reloadToken, setReloadToken] = useState(0);
@@ -61,6 +68,8 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
+  const history = useSyncExternalStore(subscribeToHistory, getHistorySnapshot, getHistorySnapshot);
+  const recent = history.slice(0, RECENT_SHELF_SIZE);
 
   useEffect(() => {
     setupPlayer().catch((err) => console.warn('Player setup failed', err));
@@ -107,6 +116,7 @@ export default function HomeScreen() {
     // Dropped so the artist shelves are fetched again too - they are keyed by
     // artist id and would otherwise count as already in hand.
     setArtistShelves({});
+    setSimilarByArtist({});
     setReloadToken((token) => token + 1);
   }, []);
 
@@ -134,6 +144,10 @@ export default function HomeScreen() {
           const detail = await getArtist(artist.id);
           if (cancelled) return;
           setArtistShelves((current) => ({ ...current, [artist.id]: detail.tracks.slice(0, 12) }));
+          setSimilarByArtist((current) => ({
+            ...current,
+            [artist.id]: detail.similarArtists ?? [],
+          }));
         } catch {
           // One artist failing should not stop the others.
         }
@@ -144,6 +158,34 @@ export default function HomeScreen() {
       cancelled = true;
     };
   }, [favourites, artistShelves]);
+
+  /**
+   * Suggestions drawn from every picked artist at once, taken one from each in
+   * turn rather than all of the first artist's and then all of the second's -
+   * otherwise a shelf of twenty is really a shelf about whoever happens to sit
+   * at the top of the list. Anyone already picked is dropped: this is for
+   * finding someone new, and the artist's own shelf is already further up.
+   */
+  const similarArtists = useMemo(() => {
+    const sources = favourites
+      .slice(0, MAX_ARTIST_SHELVES)
+      .map((artist) => similarByArtist[artist.id] ?? [])
+      .filter((list) => list.length);
+    if (!sources.length) return [];
+    const picked = new Set(favourites.map((artist) => artist.id));
+    const out: ArtistSummary[] = [];
+    const deepest = Math.max(...sources.map((list) => list.length));
+    for (let rank = 0; rank < deepest && out.length < MAX_SIMILAR_ARTISTS; rank += 1) {
+      for (const list of sources) {
+        const artist = list[rank];
+        if (!artist || picked.has(artist.id)) continue;
+        picked.add(artist.id);
+        out.push(artist);
+        if (out.length >= MAX_SIMILAR_ARTISTS) break;
+      }
+    }
+    return out;
+  }, [favourites, similarByArtist]);
 
   const play = useCallback(async (tracks: TrackSummary[], index: number, busyId: string) => {
     setOpeningId(busyId);
@@ -165,13 +207,25 @@ export default function HomeScreen() {
   // putting in between.
   const openShelfItem = useCallback(
     async (item: HomeItem) => {
+      // An album has a running order worth seeing, and a screen of its own to
+      // see it on. A YouTube playlist is a mix with nothing to read, so it
+      // still just plays.
+      if (item.kind === 'album') {
+        router.push({
+          pathname: '/album/[id]',
+          params: {
+            id: item.id,
+            title: item.title,
+            subtitle: item.subtitle ?? '',
+            thumbnailUrl: item.thumbnailUrl ?? '',
+          },
+        });
+        return;
+      }
       setOpeningId(item.id);
       setError(null);
       try {
-        const tracks =
-          item.kind === 'album'
-            ? await getAlbumTracks(item.id, { thumbnailUrl: item.thumbnailUrl })
-            : await getYouTubePlaylistTracks(item.id);
+        const tracks = await getYouTubePlaylistTracks(item.id);
         if (!tracks.length) throw new Error('Nothing to play here');
         await play(tracks, 0, item.id);
       } catch (err) {
@@ -221,8 +275,10 @@ export default function HomeScreen() {
     </Pressable>
   );
 
-  const shelf = (title: string, children: React.ReactNode) => (
-    <View style={styles.shelf}>
+  // Takes its own key: these are built inside maps, and a helper that returns
+  // an element has to carry one itself - React cannot infer it from the call.
+  const shelf = (key: string, title: string, children: React.ReactNode) => (
+    <View key={key} style={styles.shelf}>
       <ThemedText style={styles.shelfTitle}>{title}</ThemedText>
       <ScrollView
         horizontal
@@ -295,49 +351,59 @@ export default function HomeScreen() {
             </Pressable>
           ) : null}
 
-          {playlists.length
+          {/* A grid rather than a shelf, and deliberately plain: these are the
+              rows someone opens most, so they are worth putting two to a line
+              at the top of the page instead of making people scroll sideways
+              for them. The song count is gone with the big cover - you know
+              what is in your own playlists. */}
+          {playlists.length ? (
+            <View style={styles.playlistGrid}>
+              {playlists.map((playlist) => (
+                <Pressable
+                  key={playlist.id}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/playlist/[id]',
+                      params: {
+                        id: playlist.id,
+                        name: playlist.name,
+                        imageUrl: playlist.imageUrl ?? '',
+                      },
+                    })
+                  }
+                  style={({ pressed }) => [
+                    styles.playlistTile,
+                    { backgroundColor: theme.backgroundElement },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Image
+                    source={{ uri: playlist.imageUrl ?? undefined }}
+                    contentFit="cover"
+                    style={[styles.playlistTileArt, { backgroundColor: theme.background }]}
+                  />
+                  <ThemedText type="smallBold" numberOfLines={2} style={styles.playlistTileName}>
+                    {playlist.name}
+                  </ThemedText>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+
+          {recent.length
             ? shelf(
-                'Your playlists',
-                playlists.map((playlist) => (
-                  <Pressable
-                    key={playlist.id}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/playlist/[id]',
-                        params: {
-                          id: playlist.id,
-                          name: playlist.name,
-                          imageUrl: playlist.imageUrl ?? '',
-                        },
-                      })
-                    }
-                    style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-                    {playlist.imageUrl ? (
-                      <Image
-                        source={{ uri: playlist.imageUrl }}
-                        contentFit="cover"
-                        style={[styles.art, { backgroundColor: theme.backgroundElement }]}
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          styles.art,
-                          styles.playlistCard,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}>
-                        <ThemedText style={styles.playlistName} numberOfLines={3}>
-                          {playlist.name}
-                        </ThemedText>
-                      </View>
-                    )}
-                    <ThemedText type="small" numberOfLines={2} style={styles.cardTitle}>
-                      {playlist.name}
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {playlist.trackCount === 1 ? '1 song' : `${playlist.trackCount ?? 0} songs`}
-                    </ThemedText>
-                  </Pressable>
-                ))
+                'Recently played',
+                'Recently played',
+                recent.map((track, index) =>
+                  artCard(
+                    `recent-${track.videoId}`,
+                    track.thumbnailUrl,
+                    track.title,
+                    track.artist,
+                    // Played as the shelf itself, so what comes next is the
+                    // rest of the history rather than nothing.
+                    () => play(recent, index, `recent-${track.videoId}`)
+                  )
+                )
               )
             : null}
 
@@ -345,6 +411,7 @@ export default function HomeScreen() {
             const tracks = artistShelves[artist.id];
             if (!tracks?.length) return null;
             return shelf(
+              artist.id,
               artist.name,
               tracks.map((track, index) =>
                 artCard(
@@ -358,10 +425,38 @@ export default function HomeScreen() {
             );
           })}
 
+          {similarArtists.length
+            ? shelf(
+                'similar-artists',
+                'Similar to your artists',
+                similarArtists.map((artist) =>
+                  artCard(
+                    artist.id,
+                    artist.thumbnailUrl,
+                    artist.name,
+                    artist.subtitle,
+                    () =>
+                      router.push({
+                        pathname: '/artist/[id]',
+                        params: {
+                          id: artist.id,
+                          name: artist.name,
+                          thumbnailUrl: artist.thumbnailUrl ?? '',
+                        },
+                      }),
+                    true
+                  )
+                )
+              )
+            : null}
+
           {shelves === null ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
 
-          {(shelves ?? []).map((entry) =>
+          {(shelves ?? []).map((entry, index) =>
             shelf(
+              // YouTube's shelves have no ids of their own and can repeat a
+              // title, so position is the only thing that tells them apart.
+              `${index}-${entry.title}`,
               entry.title,
               entry.items.map((item) =>
                 artCard(item.id, item.thumbnailUrl, item.title, item.subtitle, () =>
@@ -469,14 +564,32 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontWeight: '600',
   },
-  playlistCard: {
-    padding: Spacing.three,
-    justifyContent: 'flex-end',
+  playlistGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
   },
-  playlistName: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '700',
+  playlistTile: {
+    // Two to a line, the gap between them coming from the row's own spacing.
+    // An odd last playlist keeps this width and sits on the left rather than
+    // stretching across, which would read as a different kind of row.
+    width: '48.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Spacing.one + 2,
+    overflow: 'hidden',
+  },
+  playlistTileArt: {
+    width: TILE_ART,
+    height: TILE_ART,
+  },
+  playlistTileName: {
+    flex: 1,
+    paddingRight: Spacing.two,
   },
   pressed: {
     opacity: 0.6,
