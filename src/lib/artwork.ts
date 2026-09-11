@@ -22,6 +22,14 @@ export const FULL_ART_PX = 1080;
 export const THUMB_ART_PX = 240;
 
 /**
+ * Rendition the artwork's average colour is read from. An average is the same
+ * at any size, and reading it from the full frame meant fetching and decoding
+ * 106KB before the page could be tinted, against 4KB here - which was most of
+ * the delay before the gradient appeared.
+ */
+export const TINT_SAMPLE_PX = 120;
+
+/**
  * Rewrites a Google image CDN URL to the smallest rendition at least
  * `pixelSize` across. Snapping to buckets rather than using the exact size
  * keeps the URL identical across surfaces that need similar sizes, so the

@@ -120,7 +120,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
           ) : null}
 
           {!session ? (
-            <AuthPanel />
+            <AuthPanel compact />
           ) : (
             <>
               <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>

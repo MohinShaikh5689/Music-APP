@@ -10,8 +10,12 @@ export default function AppTabs() {
   return (
     <NativeTabs
       backgroundColor={colors.background}
-      indicatorColor={colors.backgroundElement}
-      labelStyle={{ selected: { color: colors.text } }}>
+      // Android draws a pill behind the selected tab. A wash of the accent
+      // keeps it part of the same red rather than a grey slab under a red icon.
+      indicatorColor={colors.accent + '24'}
+      // Colours the selected icon, on both platforms.
+      tintColor={colors.accent}
+      labelStyle={{ selected: { color: colors.accent } }}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
