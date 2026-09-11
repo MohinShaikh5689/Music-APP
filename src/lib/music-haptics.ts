@@ -72,14 +72,19 @@ if (MusicHaptics) {
   // Both halves of the question change on their own: the setting, from
   // Settings, and the song, from here.
   MusicHaptics.addListener('onStatusChange', (status: MusicHapticsStatus) => {
-    // The only thing iOS volunteers about any of this, and until now the one
-    // thing the log did not carry. Whether the system ever reports playing is
-    // the difference between a song with no haptic track and a song whose
-    // haptics we simply never hear about.
-    console.log(
-      `Music Haptics status: active=${status.active} playing=${status.playing}` +
-        ` isrc=${status.isrc ?? 'none'}`
-    );
+    // Two different notifications arrive here and they mean different things.
+    // A null code is the Accessibility setting reporting on itself and says
+    // nothing about any song; an empty one is haptics ending for the item that
+    // was playing; a real one is haptics starting for that recording. Logged
+    // apart because together they read as the system failing to identify
+    // anything, which is not what is happening.
+    if (status.isrc == null) {
+      console.log(`Music Haptics setting: ${status.active ? 'on' : 'off'}`);
+    } else if (status.playing) {
+      console.log(`Music Haptics started for ${status.isrc}`);
+    } else {
+      console.log(`Music Haptics stopped${status.isrc ? ` for ${status.isrc}` : ''}`);
+    }
     if (!status.active) return set('off');
     // The one piece of direct evidence there is, and it outranks the check.
     // Not filtered by which code it names, either: the system reports about
