@@ -22,6 +22,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
+import { useDownloads } from '@/hooks/use-downloads';
 import { useTheme } from '@/hooks/use-theme';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
 
@@ -43,6 +44,7 @@ export default function LibraryScreen() {
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
   const userId = session?.user.id;
+  const downloads = useDownloads();
 
   useEffect(() => {
     if (!userId) return;
@@ -191,6 +193,20 @@ export default function LibraryScreen() {
                   {item.trackCount === 1 ? '1 song' : `${item.trackCount ?? 0} songs`}
                 </ThemedText>
               </View>
+              {/* Says which playlists will play with no signal, without
+                  having to open each one to find out. */}
+              {item.id in downloads.playlists ? (
+                <SymbolView
+                  name={{
+                    ios: 'arrow.down.circle.fill',
+                    android: 'download_done',
+                    web: 'download_done',
+                  }}
+                  size={16}
+                  tintColor={theme.accent}
+                  fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
+                />
+              ) : null}
               <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
                 size={14}

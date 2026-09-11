@@ -10,6 +10,7 @@ import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
 import { notePlayed } from './history';
 import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
+import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downloads';
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
 import { resolveStream, type TrackSummary } from './music';
@@ -383,8 +384,41 @@ export async function seekTo(positionSec: number): Promise<void> {
   await TrackPlayer.seekTo(positionSec);
 }
 
-async function resolvePlayableUrl(track: TrackSummary): Promise<{ url: string; mimeType: string }> {
+/**
+ * Whether what is loaded right now came off the disk.
+ *
+ * Kept so that a playback error can be read as being about the file rather
+ * than about the network, which are fixed in opposite ways: one by streaming
+ * the song instead, the other by resolving a fresh URL.
+ */
+let playingLocal = false;
+
+/**
+ * Where to play a song from.
+ *
+ * A saved copy wins outright. It needs no stream resolution, no token, no
+ * synthesized playlist and no network at all, and on iOS it sidesteps the
+ * whole reason the HLS trick exists: AVFoundation will read a fragmented MP4
+ * from a local file, given the extension to know it by, where it refuses the
+ * same bytes from a bare remote URL.
+ */
+async function resolvePlayableUrl(
+  track: TrackSummary
+): Promise<{ url: string; mimeType: string; local: boolean }> {
+  const saved = localTrackUrl(track.videoId);
+  if (saved) return { url: saved, mimeType: 'audio/mp4', local: true };
+
   const stream = await resolveStream(track.videoId);
+
+  // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with
+  // no sample table, then sidx/moof/mdat - confirmed by inspecting the bytes).
+  //  - Android: ExoPlayer plays fragmented MP4 natively from the on-device URL.
+  //  - iOS: AVPlayer won't play it from a raw URL, but plays it natively as
+  //    HLS, so we synthesize a byte-range HLS playlist from the stream's sidx
+  //    and point AVPlayer at that. Segments are still fetched by the phone
+  //    directly from googlevideo - no server, no remux.
+  //  - Web: browsers enforce CORS on media range requests and googlevideo
+  //    sends no CORS headers, so web goes through the backend proxy.
   let url: string;
   if (Platform.OS === 'ios') {
     url = await createHlsSourceUrl(track.videoId, stream.url);
@@ -393,7 +427,12 @@ async function resolvePlayableUrl(track: TrackSummary): Promise<{ url: string; m
   } else {
     url = stream.url;
   }
-  return { url, mimeType: stream.mimeType };
+  return { url, mimeType: stream.mimeType, local: false };
+}
+
+/** The cover, off the disk when the song is, so the lock screen works offline. */
+function playerArtwork(track: TrackSummary): string | undefined {
+  return localArtworkUrl(track.videoId) ?? artworkUrl(track.thumbnailUrl, FULL_ART_PX);
 }
 
 /**
@@ -410,7 +449,11 @@ export function recoverFromPlaybackError(): Promise<boolean> {
     lastRecoveryPosition = resumeAt;
     console.log(`Recovering playback (attempt ${recoveryAttempts}) at ${resumeAt.toFixed(1)}s`);
     try {
-      const { url, mimeType } = await resolvePlayableUrl(track);
+      // A song that just failed while playing from disk is not asked to play
+      // from disk again; the next resolve will reach for the network instead.
+      if (playingLocal) noteLocalPlaybackFailed(track.videoId);
+      const { url, mimeType, local } = await resolvePlayableUrl(track);
+      playingLocal = local;
       // Order matters. SwiftAudioEx watches AVPlayer's timeControlStatus and
       // treats a dip to .paused while playWhenReady is true and currentTime is
       // mid-track as an *external* pause (a bluetooth device disconnecting),
@@ -428,7 +471,7 @@ export function recoverFromPlaybackError(): Promise<boolean> {
         title: track.title,
         artist: track.artist,
         album: track.album,
-        artwork: artworkUrl(track.thumbnailUrl, FULL_ART_PX),
+        artwork: playerArtwork(track),
         duration: track.durationSeconds,
       });
       if (resumeAt > 1) await TrackPlayer.seekTo(resumeAt);
@@ -553,25 +596,8 @@ async function loadAndPlay(
   onDiagnostic: PlayOptions['onDiagnostic'],
   startAtSec = 0
 ): Promise<void> {
-  const stream = await resolveStream(track.videoId);
-
-  // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with
-  // no sample table, then sidx/moof/mdat - confirmed by inspecting the bytes).
-  //  - Android: ExoPlayer plays fragmented MP4 natively from the on-device URL.
-  //  - iOS: AVPlayer won't play it from a raw URL, but plays it natively as
-  //    HLS, so we synthesize a byte-range HLS playlist from the stream's sidx
-  //    and point AVPlayer at that local .m3u8. Segments are still fetched by
-  //    the phone directly from googlevideo - no server, no remux.
-  //  - Web: browsers enforce CORS on media range requests and googlevideo
-  //    sends no CORS headers, so web goes through the backend proxy.
-  let url: string;
-  if (Platform.OS === 'ios') {
-    url = await createHlsSourceUrl(track.videoId, stream.url);
-  } else if (Platform.OS === 'web') {
-    url = `${API_BASE_URL}/audio/${track.videoId}`;
-  } else {
-    url = stream.url;
-  }
+  const { url, mimeType, local } = await resolvePlayableUrl(track);
+  playingLocal = local;
 
   // data: playlists are tens of KB of base64 - don't dump that into the UI.
   onDiagnostic?.(
@@ -581,12 +607,12 @@ async function loadAndPlay(
   await TrackPlayer.reset();
   await TrackPlayer.add({
     url,
-    contentType: stream.mimeType,
+    contentType: mimeType,
     videoId: track.videoId,
     title: track.title,
     artist: track.artist,
     album: track.album,
-    artwork: artworkUrl(track.thumbnailUrl, FULL_ART_PX),
+    artwork: playerArtwork(track),
     duration: track.durationSeconds,
   });
   // Seeking before play, while the item is still paused, for the same reason

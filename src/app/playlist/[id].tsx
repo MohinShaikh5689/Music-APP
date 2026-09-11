@@ -23,9 +23,18 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useDownloads } from '@/hooks/use-downloads';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX } from '@/lib/artwork';
 import { confirmDestructive } from '@/lib/confirm';
+import {
+  downloadPlaylist,
+  downloadTrack,
+  playlistDownloadState,
+  removePlaylistDownload,
+  removeTrackDownload,
+  type PlaylistDownloadState,
+} from '@/lib/downloads';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
@@ -73,6 +82,8 @@ export default function PlaylistPage() {
   const [tint, setTint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
+  const downloads = useDownloads();
+  const offline = playlistDownloadState(downloads, playlistId, tracks ?? []);
 
   useEffect(() => {
     if (!playlistId) return;
@@ -196,6 +207,21 @@ export default function PlaylistPage() {
       },
     },
     {
+      key: 'download',
+      label: actionsFor && actionsFor.videoId in downloads.tracks ? 'Remove download' : 'Download',
+      icon:
+        actionsFor && actionsFor.videoId in downloads.tracks
+          ? { ios: 'arrow.down.circle.fill', android: 'download_done', web: 'download_done' }
+          : { ios: 'arrow.down.circle', android: 'download', web: 'download' },
+      onPress: (song) => {
+        setActionsFor(null);
+        // A song saved on its own outlives the playlist it was saved from,
+        // which is the difference between this and the button on the header.
+        if (song.videoId in downloads.tracks) removeTrackDownload(song.videoId);
+        else downloadTrack(song);
+      },
+    },
+    {
       key: 'remove',
       label: 'Remove from this playlist',
       icon: { ios: 'trash', android: 'delete', web: 'delete' },
@@ -242,6 +268,28 @@ export default function PlaylistPage() {
     },
     [playlistId, tracks]
   );
+
+  /**
+   * Saves the playlist for offline, or gives it up.
+   *
+   * The whole list is handed over rather than a playlist id, because what is
+   * saved has to be usable with nothing to ask: the songs are remembered
+   * alongside the files, not read back from the server later.
+   */
+  const onToggleOffline = useCallback(async () => {
+    if (!tracks?.length) return;
+    if (!offline.wanted) {
+      downloadPlaylist(playlistId, tracks);
+      return;
+    }
+    const goAhead = await confirmDestructive({
+      title: 'Remove downloads?',
+      message: `${params.name ?? 'This playlist'} will need a connection to play again.`,
+      confirmLabel: 'Remove',
+    });
+    // Songs another downloaded playlist also wants are kept; the rest go.
+    if (goAhead) removePlaylistDownload(playlistId);
+  }, [offline.wanted, playlistId, params.name, tracks]);
 
   const onDelete = useCallback(() => {
     Alert.alert('Delete playlist?', 'This cannot be undone.', [
@@ -308,6 +356,25 @@ export default function PlaylistPage() {
       <ThemedText style={styles.subtitle} themeColor="textSecondary">
         {tracks?.length === 1 ? '1 song' : `${tracks?.length ?? 0} songs`}
       </ThemedText>
+      {offlineLabel(offline) ? (
+        <View style={styles.offlineLine}>
+          <SymbolView
+            name={{
+              ios: offline.working ? 'arrow.down.circle' : 'arrow.down.circle.fill',
+              android: 'download',
+              web: 'download',
+            }}
+            size={13}
+            tintColor={offline.failed ? theme.danger : theme.accent}
+            fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
+          />
+          <ThemedText
+            type="small"
+            style={{ color: offline.failed ? theme.danger : theme.accent }}>
+            {offlineLabel(offline)}
+          </ThemedText>
+        </View>
+      ) : null}
       {relativeTime(createdAt) ? (
         <ThemedText type="small" themeColor="textSecondary" style={styles.stamp}>
           Made {relativeTime(createdAt)}
@@ -367,6 +434,35 @@ export default function PlaylistPage() {
             tintColor={theme.text}
             fallback={<ThemedText>▦</ThemedText>}
           />
+        </Pressable>
+
+        {/* Two states in one button, the way a download control always works:
+            an empty arrow to ask for the songs, a filled one that gives them
+            back. While it runs it shows the ring filling rather than a
+            spinner, because the wait is long enough to want a measure of it. */}
+        <Pressable
+          onPress={onToggleOffline}
+          disabled={!tracks?.length}
+          accessibilityLabel={offline.wanted ? 'Remove downloads' : 'Download this playlist'}
+          style={({ pressed }) => [
+            styles.circle,
+            { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
+            pressed && styles.pressed,
+          ]}>
+          {offline.working ? (
+            <ProgressRing fraction={offline.fraction} colour={theme.accent} />
+          ) : (
+            <SymbolView
+              name={{
+                ios: offline.wanted ? 'arrow.down.circle.fill' : 'arrow.down.circle',
+                android: 'download',
+                web: 'download',
+              }}
+              size={20}
+              tintColor={offline.wanted ? theme.accent : theme.text}
+              fallback={<ThemedText>↓</ThemedText>}
+            />
+          )}
         </Pressable>
       </View>
 
@@ -619,6 +715,24 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
+  offlineLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.one,
+    paddingTop: 2,
+  },
+  ring: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringFill: {
+    borderRadius: 2,
+  },
   stamp: {
     textAlign: 'center',
     paddingTop: 2,
@@ -713,3 +827,34 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+/**
+ * A square growing inside a circle, which is as much of a progress ring as is
+ * worth drawing without a drawing library. It only has to say "this is moving
+ * and this is how far", and at 22 points across a real arc would say no more.
+ */
+function ProgressRing({ fraction, colour }: { fraction: number; colour: string }) {
+  const side = Math.max(4, Math.round(14 * Math.min(1, Math.max(0, fraction))));
+  return (
+    <View style={[styles.ring, { borderColor: colour + '55' }]}>
+      <View style={[styles.ringFill, { width: side, height: side, backgroundColor: colour }]} />
+    </View>
+  );
+}
+
+/** The one line under the song count that says where this playlist stands. */
+function offlineLabel(offline: PlaylistDownloadState): string | null {
+  if (!offline.wanted) return null;
+  if (offline.working) {
+    return `Downloading ${Math.min(offline.have + 1, offline.total)} of ${offline.total}`;
+  }
+  if (offline.failed) {
+    return offline.failed === 1
+      ? '1 song could not be saved'
+      : `${offline.failed} songs could not be saved`;
+  }
+  // Short of the whole list with nothing running and nothing failed: songs
+  // were taken off one at a time from the row menu.
+  if (offline.have < offline.total) return `${offline.have} of ${offline.total} saved`;
+  return 'Available offline';
+}

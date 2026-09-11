@@ -20,6 +20,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
 import { listFavouriteArtists } from '@/lib/favourites';
+import { resumeDownloads } from '@/lib/downloads';
 import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib/history';
 import {
   getArtist,
@@ -73,6 +74,11 @@ export default function HomeScreen() {
 
   useEffect(() => {
     setupPlayer().catch((err) => console.warn('Player setup failed', err));
+    // Downloads left half-finished when the app was last closed. Kicked off
+    // from here rather than from the root layout so it waits for the home
+    // page, which means it is never competing with the first song for the
+    // connection the moment the app opens.
+    resumeDownloads();
   }, []);
 
   useEffect(() => {
