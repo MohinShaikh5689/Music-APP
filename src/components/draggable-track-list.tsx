@@ -55,10 +55,8 @@ interface DraggableTrackListProps {
   currentIndex?: number;
   /** Songs already on the phone, marked so offline listening is visible at a glance. */
   downloadedIds?: ReadonlySet<string>;
-  /** The song being fetched right now, if it is in this list. */
-  downloadingId?: string | null;
-  /** How far that one has got, 0 to 1. */
-  downloadProgress?: number;
+  /** Songs being fetched right now, if any are in this list, each 0 to 1. */
+  downloadProgress?: Readonly<Record<string, number>>;
   /**
    * The row to open the list at, so a long queue arrives with the song that is
    * playing under the eye rather than somewhere below a screenful of songs
@@ -97,8 +95,7 @@ export function DraggableTrackList({
   onShowActions,
   currentIndex = -1,
   downloadedIds,
-  downloadingId,
-  downloadProgress = 0,
+  downloadProgress,
   initialIndex,
   onReorder,
   ListHeaderComponent,
@@ -282,12 +279,9 @@ export function DraggableTrackList({
       // Worked out here rather than in the row so that what the row receives
       // is a word and a number. A row handed the whole download store would
       // re-render on every tick of every other song's progress.
+      const fraction = downloadProgress?.[item.videoId];
       const download: DownloadMark =
-        item.videoId === downloadingId
-          ? 'fetching'
-          : downloadedIds?.has(item.videoId)
-            ? 'saved'
-            : 'none';
+        fraction !== undefined ? 'fetching' : downloadedIds?.has(item.videoId) ? 'saved' : 'none';
       return (
         <Row
           track={item}
@@ -298,22 +292,12 @@ export function DraggableTrackList({
           onShowActions={onShowActions}
           isCurrent={index === currentIndex}
           download={download}
-          downloadProgress={download === 'fetching' ? downloadProgress : 0}
+          downloadProgress={fraction ?? 0}
           theme={theme}
         />
       );
     },
-    [
-      count,
-      drag,
-      onPlay,
-      onShowActions,
-      currentIndex,
-      downloadedIds,
-      downloadingId,
-      downloadProgress,
-      theme,
-    ]
+    [count, drag, onPlay, onShowActions, currentIndex, downloadedIds, downloadProgress, theme]
   );
 
   return (

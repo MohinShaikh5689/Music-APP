@@ -74,22 +74,34 @@ export interface DownloadsSnapshot {
   tracks: Readonly<Record<string, SavedTrack>>;
   /** Which playlists are marked for offline, and the songs each asked for. */
   playlists: Readonly<Record<string, readonly string[]>>;
-  /** Waiting or in flight, in the order they will run. The first is the active one. */
+  /** Waiting for a free download slot, in the order they will start. */
   pending: readonly string[];
-  /** How far the song at the head of the queue has got, 0 to 1. */
-  progress: number;
-  /** The song being fetched right now, so a screen can name it. */
-  active: { videoId: string; title: string } | null;
+  /** Downloading right now - several at once, so a screen can name them all. */
+  active: readonly { videoId: string; title: string }[];
+  /** How far each active song has got, 0 to 1, keyed by video id. */
+  progress: Readonly<Record<string, number>>;
   /** What went wrong, for the songs that did not make it. */
   failed: Readonly<Record<string, string>>;
 }
 
+/**
+ * Songs downloading at once.
+ *
+ * Higher than one so that backgrounding the app - which freezes this very
+ * loop within seconds, since it is ordinary JS and not the native transfer -
+ * leaves more than a single song's transfer already past the point of no
+ * return and still moving on the OS's own background session. Higher than a
+ * handful risks reading as abuse to whatever is serving the stream URLs.
+ */
+const CONCURRENCY = 2;
+
 let index: StoredIndex | null = null;
 let pending: string[] = [];
 let failed: Record<string, string> = {};
-let progress = 0;
 let running = false;
-let activeTask: { cancel: () => void } | null = null;
+/** One entry per song currently downloading, in the order it started. */
+const activeTasks = new Map<string, { cancel: () => void }>();
+const trackProgress = new Map<string, number>();
 let snapshot: DownloadsSnapshot | null = null;
 const listeners = new Set<() => void>();
 
@@ -138,15 +150,17 @@ function read(): StoredIndex {
 
 function publish(): void {
   const current = read();
-  const activeId = pending[0];
+  const progressMap: Record<string, number> = {};
+  for (const [videoId, fraction] of trackProgress) progressMap[videoId] = fraction;
   snapshot = {
     tracks: current.saved,
     playlists: current.playlists,
     pending: [...pending],
-    progress,
-    active: activeId
-      ? { videoId: activeId, title: current.wanted[activeId]?.title ?? 'a song' }
-      : null,
+    active: Array.from(activeTasks.keys()).map((videoId) => ({
+      videoId,
+      title: current.wanted[videoId]?.title ?? 'a song',
+    })),
+    progress: progressMap,
     failed,
   };
   listeners.forEach((listener) => listener());
@@ -278,6 +292,11 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
 
   let lastProgressAt = 0;
   const task = File.createDownloadTask(stream.url, destination, {
+    // Explicit, though it is also the library's default: the whole point of
+    // running several of these at once is that each is a real native
+    // transfer the OS can keep moving after this JS loop is suspended, not
+    // just a promise this app happens to be waiting on.
+    sessionType: 'background',
     onProgress: ({ bytesWritten, totalBytes }) => {
       const total = totalBytes || expected;
       if (!total) return;
@@ -286,15 +305,15 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
       lastProgressAt = now;
       // Capped just short of full on a guessed total, so it never sits at a
       // finished-looking ring while bytes are still arriving.
-      progress = Math.min(totalBytes ? 1 : 0.99, bytesWritten / total);
+      trackProgress.set(track.videoId, Math.min(totalBytes ? 1 : 0.99, bytesWritten / total));
       publish();
     },
   });
-  activeTask = task;
+  activeTasks.set(track.videoId, task);
   try {
     await task.downloadAsync();
   } finally {
-    activeTask = null;
+    activeTasks.delete(track.videoId);
   }
 
   const bytes = destination.size ?? 0;
@@ -354,18 +373,15 @@ function knownDuration(track: TrackSummary, stream: { approxDurationMs?: number 
   return track.durationSeconds ?? 0;
 }
 
-async function drain(): Promise<void> {
-  if (running) return;
-  running = true;
+/** One lane of the download pool: takes the next waiting song until none are left. */
+async function runLane(): Promise<void> {
   while (pending.length) {
-    const videoId = pending[0];
+    const videoId = pending.shift();
+    if (videoId === undefined) return;
     const track = read().wanted[videoId];
-    progress = 0;
+    if (!track || !isWanted(videoId)) continue;
+    trackProgress.set(videoId, 0);
     publish();
-    if (!track || !isWanted(videoId)) {
-      pending.shift();
-      continue;
-    }
     try {
       await fetchTrack(track);
       delete failed[videoId];
@@ -380,12 +396,15 @@ async function drain(): Promise<void> {
         failed = { ...failed, [videoId]: why };
       }
     }
-    // Only now, so a cancellation that emptied the queue mid-download is not
-    // undone by shifting an id that is no longer at the head.
-    pending = pending.filter((id) => id !== videoId);
-    progress = 0;
+    trackProgress.delete(videoId);
     publish();
   }
+}
+
+async function drain(): Promise<void> {
+  if (running) return;
+  running = true;
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => runLane()));
   running = false;
 }
 
@@ -443,8 +462,8 @@ export function removePlaylistDownload(playlistId: string): void {
   const current = read();
   const { [playlistId]: _gone, ...rest } = current.playlists;
   current.playlists = rest;
-  if (activeTask && pending[0] && !isWanted(pending[0])) {
-    activeTask.cancel();
+  for (const [videoId, task] of activeTasks) {
+    if (!isWanted(videoId)) task.cancel();
   }
   collect();
 }
@@ -462,7 +481,7 @@ export function removeTrackDownload(videoId: string): void {
   current.playlists = Object.fromEntries(
     Object.entries(current.playlists).map(([id, ids]) => [id, ids.filter((x) => x !== videoId)])
   );
-  if (activeTask && pending[0] === videoId) activeTask.cancel();
+  activeTasks.get(videoId)?.cancel();
   collect();
 }
 
@@ -496,18 +515,20 @@ export function playlistDownloadState(
     ? tracks.map((track) => track.videoId)
     : [...(current.playlists[playlistId] ?? [])];
   const have = ids.filter((id) => id in current.tracks).length;
-  // A set rather than a scan per song: this runs on every progress tick, and
+  // Sets rather than a scan per song: this runs on every progress tick, and
   // a few hundred songs against a few hundred queued is a lot of work to do
   // five times a second for a number on a dial.
   const waiting = new Set(current.pending);
-  const queued = ids.filter((id) => waiting.has(id));
+  const activeTitles = new Map(current.active.map((a) => [a.videoId, a.title]));
+  const queued = ids.filter((id) => waiting.has(id) || activeTitles.has(id));
   const broken = ids.filter((id) => id in current.failed).length;
-  // The song in flight counts as the fraction of itself that has arrived, so a
-  // long song on a short playlist does not look stuck.
-  const partial = queued[0] === current.pending[0] ? current.progress : 0;
-  const active = current.active && ids.includes(current.active.videoId) ? current.active.title : null;
+  // Every song of this playlist that is downloading right now counts as the
+  // fraction of itself that has arrived, so several running at once - or one
+  // long song on a short playlist - never look stuck.
+  const partial = ids.reduce((sum, id) => sum + (current.progress[id] ?? 0), 0);
+  const activeTitle = ids.map((id) => activeTitles.get(id)).find((title) => title) ?? null;
   return {
-    activeTitle: active,
+    activeTitle,
     wanted,
     have,
     total: ids.length,

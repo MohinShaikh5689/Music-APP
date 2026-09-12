@@ -625,7 +625,6 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
                         tracks={queue.tracks}
                         currentIndex={queue.index}
                         downloadedIds={downloadedIds}
-                        downloadingId={downloads.active?.videoId}
                         downloadProgress={downloads.progress}
                         initialIndex={queue.index}
                         onPlay={(index) => playQueueIndex(index).catch(() => {})}

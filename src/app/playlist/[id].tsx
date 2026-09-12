@@ -542,7 +542,6 @@ export default function PlaylistPage() {
           tracks={tracks ?? []}
           currentIndex={currentIndex}
           downloadedIds={downloadedIds}
-          downloadingId={downloads.active?.videoId}
           downloadProgress={downloads.progress}
           onPlay={onPlay}
           onShowActions={setActionsFor}

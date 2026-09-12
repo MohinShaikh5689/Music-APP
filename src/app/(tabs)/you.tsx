@@ -149,8 +149,15 @@ export default function YouScreen() {
               label={saved === 1 ? '1 song on this phone' : `${saved} songs on this phone`}
               value={size(bytes)}
             />
-            {downloads.active ? (
-              <Line label="Downloading now" value={downloads.active.title} />
+            {downloads.active.length ? (
+              <Line
+                label="Downloading now"
+                value={
+                  downloads.active.length === 1
+                    ? downloads.active[0].title
+                    : `${downloads.active.length} songs`
+                }
+              />
             ) : null}
             <ThemedText type="small" themeColor="textSecondary">
               Downloads are removed from the playlist they were saved for.
