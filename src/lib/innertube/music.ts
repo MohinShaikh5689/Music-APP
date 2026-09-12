@@ -1,6 +1,5 @@
 import { fetchLrclibLyrics, fetchNeteaseLyrics, type Lyrics, type LyricsQuery } from '../lyrics';
 import { getClient } from './client';
-import { mintPoToken } from './po-token';
 
 export interface TrackSummary {
   videoId: string;
@@ -402,7 +401,15 @@ export async function getRadioTracks(videoId: string): Promise<TrackSummary[]> {
 
 export async function resolveStream(videoId: string): Promise<StreamResolution> {
   const yt = await getClient();
-  const info = await yt.music.getInfo(videoId);
+  // Asked as visionOS rather than as the web client the rest of this module
+  // browses with. YouTube now refuses to hand stream formats to a web client
+  // it has not attested - it answers with images and nothing else - and the
+  // attestation it wants is BotGuard's, which a WebView can no longer satisfy
+  // well enough: every token minted was accepted by us and rejected by the
+  // media servers, so tracks died about a megabyte in and whole-file
+  // downloads were refused outright. The visionOS client is handed ordinary
+  // pre-signed URLs and is asked for no token at all.
+  const info = await yt.getInfo(videoId, { client: 'VISIONOS' });
   // codec: 'mp4a' pins AAC/MP4 explicitly rather than trusting "best
   // quality" to avoid picking Opus/WebM, which iOS's AVFoundation can't
   // decode at all. In practice YT Music's chooseFormat({quality:'best'})
@@ -423,18 +430,10 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
       ` ${format.audio_sample_rate ?? '?'}Hz ${Math.round((format.bitrate ?? 0) / 1000)}kbps` +
       ` ${Math.round(Number(format.approx_duration_ms) / 1000)}s`
   );
-  let url = await format.decipher(yt.session.player);
-
-  // Without a proof-of-origin token YouTube's media servers serve roughly the
-  // first megabyte of the stream and 403 everything past it (see po-token.ts),
-  // which is what cut tracks off partway through. Degrade rather than fail if
-  // attestation is unavailable: ~60s of audio still beats no playback, and the
-  // reason is in the log rather than showing up as a mystery 403 later.
-  try {
-    url = `${url}&pot=${await mintPoToken(videoId)}`;
-  } catch (err) {
-    console.warn('Could not mint a PO token; playback will stop after ~1MB', err);
-  }
+  // No `pot` appended: the visionOS client's URLs carry their own
+  // authorisation, and a token minted for a different client is not something
+  // the media servers are expecting to see on one.
+  const url = await format.decipher(yt.session.player);
 
   return {
     videoId,
@@ -447,6 +446,18 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 }
 
 /**
+ * Lyrics already looked up this session, including the tracks that turned out
+ * to have none.
+ *
+ * Words do not change, and the lookup is up to three requests across two
+ * services before it can even say there are none - so opening the player on
+ * the same song twice should not pay for it twice. Kept for the life of the
+ * process rather than written down: it is cheap to rebuild and a song whose
+ * lyrics were missing today may have them tomorrow.
+ */
+const lyricsCache = new Map<string, Lyrics | null>();
+
+/**
  * Prefers LRCLIB, which has time-synced lyrics; falls back to YouTube Music's
  * own, which are plain text with no timestamps and so can only be read, not
  * followed. Plenty of tracks have neither.
@@ -454,6 +465,13 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 export async function fetchLyrics(
   query: LyricsQuery & { videoId: string }
 ): Promise<Lyrics | null> {
+  if (lyricsCache.has(query.videoId)) return lyricsCache.get(query.videoId)!;
+  const found = await lookUpLyrics(query);
+  lyricsCache.set(query.videoId, found);
+  return found;
+}
+
+async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
   // LRCLIB first: it matches on album and duration, which is a firmer guard
   // against landing on a cover or a remix than a search result is.
   const lrclib = await fetchLrclibLyrics(query);

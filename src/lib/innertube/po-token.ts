@@ -92,7 +92,18 @@ function ensureSession(): Promise<void> {
   // A reloaded page took the attestation with it, however long the token had
   // left to run: the token is minted by code that no longer exists.
   if (sessionPromise && sessionGeneration !== getBridgeGeneration()) sessionPromise = null;
-  if (sessionPromise && Date.now() < sessionExpiresAt) return sessionPromise;
+  // sessionExpiresAt is still its unset 0 while the very first createSession()
+  // is in flight, so a concurrent second caller - two tracks downloading at
+  // once, both minting for the first time - has to read that as "a session is
+  // being made, wait for it" rather than "expired, start another". Two
+  // createSession() calls running at once both write to the one WebView's
+  // globalThis.__po, and whichever finishes second leaves the VM initialised
+  // against a challenge the other's integrity token was never minted for -
+  // every token after that mints as a plausible-looking string that YouTube's
+  // servers simply reject.
+  if (sessionPromise && (sessionExpiresAt === 0 || Date.now() < sessionExpiresAt)) {
+    return sessionPromise;
+  }
   sessionExpiresAt = 0;
   sessionPromise = createSession().catch((err) => {
     // Don't cache a failed attestation: the next track should try again.
@@ -103,13 +114,19 @@ function ensureSession(): Promise<void> {
 }
 
 /**
- * Mints a proof-of-origin token bound to one video id, to be appended to that
- * video's stream URL as `&pot=`. A token for one video is not valid for
- * another, so this is called per track.
+ * Mints a proof-of-origin token bound to one identifier.
+ *
+ * YouTube wants two different tokens, minted the same way and differing only
+ * in what they are bound to. A *session* token is bound to the visitor id and
+ * is sent with the request that asks for a video's formats, which is what
+ * makes the stream URLs that come back trusted ones. A *content* token is
+ * bound to a video id and is appended to that video's stream URL as `&pot=`.
+ * A stream needs both: without the session token the URL is untrusted however
+ * good the content token appended to it is.
  */
-export async function mintPoToken(videoId: string): Promise<string> {
+export async function mintPoToken(identifier: string): Promise<string> {
   try {
-    return await mintOnce(videoId);
+    return await mintOnce(identifier);
   } catch (err) {
     // The page can go away between the check above and the call itself, and
     // the symptom is `globalThis.__po` being undefined rather than anything
@@ -118,13 +135,13 @@ export async function mintPoToken(videoId: string): Promise<string> {
     if (!isMissingVm(err)) throw err;
     sessionPromise = null;
     sessionExpiresAt = 0;
-    return await mintOnce(videoId);
+    return await mintOnce(identifier);
   }
 }
 
-async function mintOnce(videoId: string): Promise<string> {
+async function mintOnce(identifier: string): Promise<string> {
   await ensureSession();
-  const token = await runInWebView(`globalThis.__po.mint(${JSON.stringify(videoId)})`);
+  const token = await runInWebView(`globalThis.__po.mint(${JSON.stringify(identifier)})`);
   if (typeof token !== 'string' || !token) throw new Error('BotGuard returned no token');
   return token;
 }
