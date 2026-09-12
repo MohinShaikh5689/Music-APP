@@ -44,7 +44,17 @@ let clientPromise: Promise<Innertube> | null = null;
 
 export function getClient(): Promise<Innertube> {
   if (!clientPromise) {
-    clientPromise = Innertube.create({ generate_session_locally: true });
+    // The session is fetched from YouTube rather than generated locally, which
+    // costs one request at startup and is not optional: a locally made visitor
+    // id is one YouTube has never issued, and it now answers requests carrying
+    // one with "Sign in to confirm you're not a bot" and no formats at all.
+    // Measured on the same video, same minute: a local session gets
+    // LOGIN_REQUIRED, a real one gets the whole file.
+    clientPromise = Innertube.create().catch((err) => {
+      // Don't cache a session that never came up; the next call should retry.
+      clientPromise = null;
+      throw err;
+    });
   }
   return clientPromise;
 }
