@@ -82,6 +82,37 @@ export interface DownloadsSnapshot {
   progress: Readonly<Record<string, number>>;
   /** What went wrong, for the songs that did not make it. */
   failed: Readonly<Record<string, string>>;
+  /** Seconds until the queue is empty, or null before there is anything to judge by. */
+  etaSeconds: number | null;
+}
+
+/**
+ * When the last few downloads finished, oldest first.
+ *
+ * The estimate is built from how fast songs are actually completing rather
+ * than from bytes, which means it needs to know nothing about how many lanes
+ * are running or how big the next song is - both are already in the rate. A
+ * window rather than an all-time average so that it follows the connection
+ * rather than remembering a fast minute an hour ago.
+ */
+const recentCompletions: number[] = [];
+const COMPLETION_WINDOW = 12;
+
+/**
+ * Only successes are recorded. A song that fails fails in milliseconds, and
+ * counting those would read as a queue racing to a finish it never reaches.
+ */
+function noteCompleted(): void {
+  recentCompletions.push(Date.now());
+  if (recentCompletions.length > COMPLETION_WINDOW) recentCompletions.shift();
+}
+
+function estimateSeconds(remaining: number): number | null {
+  if (remaining <= 0 || recentCompletions.length < 2) return null;
+  const elapsed = (recentCompletions[recentCompletions.length - 1] - recentCompletions[0]) / 1000;
+  if (elapsed <= 0) return null;
+  const perSecond = (recentCompletions.length - 1) / elapsed;
+  return perSecond > 0 ? Math.round(remaining / perSecond) : null;
 }
 
 /**
@@ -151,7 +182,13 @@ function read(): StoredIndex {
 function publish(): void {
   const current = read();
   const progressMap: Record<string, number> = {};
-  for (const [videoId, fraction] of trackProgress) progressMap[videoId] = fraction;
+  let partial = 0;
+  for (const [videoId, fraction] of trackProgress) {
+    progressMap[videoId] = fraction;
+    partial += fraction;
+  }
+  // Songs still to go, counting the ones in flight by what is left of them.
+  const remaining = pending.length + activeTasks.size - partial;
   snapshot = {
     tracks: current.saved,
     playlists: current.playlists,
@@ -162,8 +199,29 @@ function publish(): void {
     })),
     progress: progressMap,
     failed,
+    etaSeconds: estimateSeconds(remaining),
   };
   listeners.forEach((listener) => listener());
+}
+
+let publishScheduled = false;
+
+/**
+ * A publish for the progress ticks, which arrive per chunk and per lane.
+ *
+ * Throttling each download on its own was not enough: every screen in the app
+ * subscribes to this, so two lanes at five ticks a second each was ten full
+ * re-renders a second of whatever was on screen, for a ring moving a pixel.
+ * Collapsing them means the cost of a download no longer rises with the
+ * number of them running at once.
+ */
+function schedulePublish(): void {
+  if (publishScheduled) return;
+  publishScheduled = true;
+  setTimeout(() => {
+    publishScheduled = false;
+    publish();
+  }, PROGRESS_INTERVAL_MS);
 }
 
 function write(): void {
@@ -290,7 +348,6 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   // which reads as a download that has died.
   const expected = expectedBytes(track, stream);
 
-  let lastProgressAt = 0;
   const task = File.createDownloadTask(stream.url, destination, {
     // Explicit, though it is also the library's default: the whole point of
     // running several of these at once is that each is a real native
@@ -300,13 +357,10 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
     onProgress: ({ bytesWritten, totalBytes }) => {
       const total = totalBytes || expected;
       if (!total) return;
-      const now = Date.now();
-      if (now - lastProgressAt < PROGRESS_INTERVAL_MS && bytesWritten < total) return;
-      lastProgressAt = now;
       // Capped just short of full on a guessed total, so it never sits at a
       // finished-looking ring while bytes are still arriving.
       trackProgress.set(track.videoId, Math.min(totalBytes ? 1 : 0.99, bytesWritten / total));
-      publish();
+      schedulePublish();
     },
   });
   activeTasks.set(track.videoId, task);
@@ -385,6 +439,7 @@ async function runLane(): Promise<void> {
     try {
       await fetchTrack(track);
       delete failed[videoId];
+      noteCompleted();
     } catch (err) {
       // A song given up on while it was downloading is cancelled, not failed:
       // the rejection arrives here after the index has already forgotten it,
@@ -404,6 +459,9 @@ async function runLane(): Promise<void> {
 async function drain(): Promise<void> {
   if (running) return;
   running = true;
+  // A run that starts now is not the run that stopped an hour ago, and the
+  // gap between them is not a slow download.
+  recentCompletions.length = 0;
   await Promise.all(Array.from({ length: CONCURRENCY }, () => runLane()));
   running = false;
 }
@@ -499,6 +557,8 @@ export interface PlaylistDownloadState {
   fraction: number;
   /** Songs of this playlist that could not be saved. */
   failed: number;
+  /** Seconds until this playlist is done, or null before there is a rate to judge by. */
+  etaSeconds: number | null;
 }
 
 /**
@@ -535,5 +595,9 @@ export function playlistDownloadState(
     working: queued.length > 0,
     fraction: ids.length ? Math.min(1, (have + partial) / ids.length) : 0,
     failed: broken,
+    // This playlist's own share of the queue, at the rate the queue as a whole
+    // is going. Songs of another playlist ahead of these are not counted, so
+    // the figure is a floor rather than a promise.
+    etaSeconds: estimateSeconds(queued.length - partial),
   };
 }
