@@ -95,6 +95,29 @@ const END_RESISTANCE = 0.2;
 /** How far the artwork dims as it leaves. */
 const SWIPE_DIM = 0.4;
 
+/**
+ * Whether to dress this screen as Material rather than as a UIKit sheet.
+ *
+ * The two platforms disagree about what a player looks like, and following
+ * neither of them is what makes an app feel ported. iOS wants a grabber, bare
+ * glyphs and size for emphasis; Android wants a top bar, a filled container
+ * around the one primary action, tonal containers around the rest, and a
+ * ripple when any of them is touched. Only the dressing differs - the layout,
+ * the gestures and everything the screen can do are the same on both.
+ */
+const MATERIAL = Platform.OS === 'android';
+
+/**
+ * Material's own touch feedback, which replaces dimming on Android.
+ *
+ * Borderless for a bare glyph, where the ripple is allowed to spread past the
+ * icon because there is no edge for it to respect. Bounded for anything drawn
+ * inside a container, so it is clipped to that container's shape instead of
+ * washing over it.
+ */
+const RIPPLE = { color: '#8080807F', borderless: true } as const;
+const RIPPLE_BOUNDED = { color: '#8080807F', borderless: false } as const;
+
 interface NowPlayingScreenProps {
   visible: boolean;
   onClose: () => void;
@@ -526,7 +549,22 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
     <Modal
       visible={visible}
       animationType="slide"
-      presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+      // Android's Modal is a Dialog, and a presentation style means nothing to
+      // it. Dropped there because RN refuses to honour `transparent` alongside
+      // one, and transparent is what matters below.
+      presentationStyle={MATERIAL ? undefined : Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+      // The dialog's window is otherwise painted with the platform's own
+      // window background, which is white. Nothing showed it while the content
+      // covered the screen, but the dismiss drag pushes the content down and
+      // the exit animation slides the window away, and both let it through -
+      // so a drag to dismiss flashed white before the player left. Transparent
+      // leaves the background to the themed view inside, which is the colour
+      // the page is meant to be.
+      transparent={MATERIAL}
+      // A transparent dialog no longer stretches under the system bars on its
+      // own, and this screen is full-bleed artwork behind both of them.
+      statusBarTranslucent={MATERIAL}
+      navigationBarTranslucent={MATERIAL}
       // Left off deliberately: UIKit's own sheet drag is a gesture on the whole
       // sheet, which is what let a drag along either bar pull the player down.
       // dismissDrag replaces it. onRequestClose still serves Android's back
@@ -544,9 +582,35 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
             <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
               <GestureDetector gesture={Gesture.Race(dismissDrag, trackSwipe)}>
                 <View style={styles.topArea}>
-                  <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
-                    <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
-                  </Pressable>
+                  {/* A pill to pull, or an arrow to press. The pill is the iOS
+                      sheet's own convention and means nothing on Android,
+                      where a full-screen player is closed from a button in the
+                      top bar - so it becomes one there. Both still answer the
+                      downward drag, which is the gesture either way. */}
+                  {MATERIAL ? (
+                    <View style={styles.topBar}>
+                      <Pressable
+                        onPress={onClose}
+                        accessibilityLabel="Close now playing"
+                        android_ripple={RIPPLE}
+                        style={styles.iconButton}>
+                        <SymbolView
+                          name={{
+                            ios: 'chevron.down',
+                            android: 'keyboard_arrow_down',
+                            web: 'keyboard_arrow_down',
+                          }}
+                          size={26}
+                          tintColor={theme.text}
+                          fallback={<ThemedText style={styles.glyphFallback}>⌄</ThemedText>}
+                        />
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
+                      <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
+                    </Pressable>
+                  )}
 
                   {compact && (
                     <View style={styles.compactHeader}>
@@ -768,7 +832,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                                 ? 'Remove from liked songs'
                                 : 'Add to liked songs'
                             }
-                            style={({ pressed }) => pressed && styles.pressed}>
+                            android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                             <SymbolView
                               name={
                                 queuedTrack && liked.has(queuedTrack.videoId)
@@ -799,7 +864,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                           disabled={!queuedTrack}
                           hitSlop={12}
                           accessibilityLabel="More options"
-                          style={({ pressed }) => pressed && styles.pressed}>
+                          android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                           <SymbolView
                             name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
                             size={26}
@@ -841,25 +907,42 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   onPress={() => skipToPreviousTrack().catch(() => {})}
                   hitSlop={16}
                   accessibilityLabel="Previous"
+                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                   style={({ pressed }) => [
+                    MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
                     !queue.hasPrevious && styles.controlDisabled,
-                    pressed && styles.pressed,
+                    pressed && !MATERIAL && styles.pressed,
                   ]}>
                   <SymbolView
-                    name={{ ios: 'backward.fill', android: 'fast_rewind', web: 'fast_rewind' }}
-                    size={34}
+                    // fast_rewind is a scrubbing control, not a track one. The
+                    // bar against the triangles is what says "the song before
+                    // this", and on Android that glyph is skip_previous.
+                    name={{
+                      ios: 'backward.fill',
+                      android: 'skip_previous',
+                      web: 'skip_previous',
+                    }}
+                    size={30}
                     tintColor={theme.text}
                     fallback={<ThemedText style={styles.glyphFallback}>⏮</ThemedText>}
                   />
                 </Pressable>
 
+                {/* The one filled control on the screen. Material gives play
+                    its own container and reserves the accent for it, where iOS
+                    draws a bare glyph and lets size carry the emphasis. */}
                 <Pressable
                   onPress={() => togglePlayback().catch(() => {})}
                   hitSlop={16}
                   accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-                  style={({ pressed }) => [styles.playButton, pressed && styles.pressed]}>
+                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+                  style={({ pressed }) => [
+                    styles.playButton,
+                    MATERIAL && [styles.playButtonFilled, { backgroundColor: theme.accent }],
+                    pressed && !MATERIAL && styles.pressed,
+                  ]}>
                   {isBusy ? (
-                    <ActivityIndicator color={theme.text} />
+                    <ActivityIndicator color={MATERIAL ? theme.accentText : theme.text} />
                   ) : (
                     <SymbolView
                       name={{
@@ -867,8 +950,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         android: isPlaying ? 'pause' : 'play_arrow',
                         web: isPlaying ? 'pause' : 'play_arrow',
                       }}
-                      size={52}
-                      tintColor={theme.text}
+                      size={MATERIAL ? 36 : 52}
+                      tintColor={MATERIAL ? theme.accentText : theme.text}
                       fallback={
                         <ThemedText style={styles.glyphFallback}>{isPlaying ? '❚❚' : '▶'}</ThemedText>
                       }
@@ -880,13 +963,15 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   onPress={() => skipToNextTrack().catch(() => {})}
                   hitSlop={16}
                   accessibilityLabel="Next"
+                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                   style={({ pressed }) => [
+                    MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
                     !queue.hasNext && styles.controlDisabled,
-                    pressed && styles.pressed,
+                    pressed && !MATERIAL && styles.pressed,
                   ]}>
                   <SymbolView
-                    name={{ ios: 'forward.fill', android: 'fast_forward', web: 'fast_forward' }}
-                    size={34}
+                    name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
+                    size={30}
                     tintColor={theme.text}
                     fallback={<ThemedText style={styles.glyphFallback}>⏭</ThemedText>}
                   />
@@ -936,7 +1021,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   disabled={!queuedTrack}
                   hitSlop={16}
                   accessibilityLabel="Add to a playlist"
-                  style={({ pressed }) => pressed && styles.pressed}>
+                  android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                   <SymbolView
                     name={{ ios: 'plus.circle', android: 'playlist_add', web: 'playlist_add' }}
                     size={28}
@@ -952,7 +1038,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     onPress={() => togglePanel('lyrics')}
                     hitSlop={16}
                     accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
-                    style={({ pressed }) => pressed && styles.pressed}>
+                    android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                     <SymbolView
                       name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
                       size={28}
@@ -979,7 +1066,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         ? 'Repeating the queue'
                         : 'Repeat off'
                   }
-                  style={({ pressed }) => pressed && styles.pressed}>
+                  android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                   <SymbolView
                     name={
                       queue.repeat === 'one'
@@ -1003,7 +1091,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   onPress={() => togglePanel('queue')}
                   hitSlop={16}
                   accessibilityLabel={showQueue ? 'Hide queue' : 'Show queue'}
-                  style={({ pressed }) => pressed && styles.pressed}>
+                  android_ripple={MATERIAL ? RIPPLE : undefined}
+                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                   <SymbolView
                     name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
                     size={28}
@@ -1113,7 +1202,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   artwork: {
-    borderRadius: Spacing.three,
+    // Material's shape scale is rounder than iOS's at this size, and the cover
+    // is the largest surface on the screen, so the difference is most of what
+    // makes the page read as one platform or the other.
+    borderRadius: MATERIAL ? 28 : Spacing.three,
     shadowColor: '#000',
     shadowOpacity: 0.35,
     shadowRadius: 28,
@@ -1198,11 +1290,47 @@ const styles = StyleSheet.create({
     justifyContent: 'space-evenly',
     paddingVertical: Spacing.three,
   },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 56,
+    // Pulled out to the screen edge, past the page's own gutter, so the button
+    // sits where a Material top bar's navigation icon sits rather than inset
+    // from it. The touch target keeps the gutter back as padding.
+    marginHorizontal: -Spacing.four,
+    paddingHorizontal: Spacing.two,
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   playButton: {
     width: 60,
     height: 60,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  /**
+   * Material's shape scale rather than a circle. A full round reads as iOS's
+   * play button wearing a different colour; the softened square is the shape
+   * Material gives a primary transport control.
+   */
+  playButtonFilled: {
+    width: 76,
+    height: 76,
+    borderRadius: 26,
+    overflow: 'hidden',
+  },
+  tonalButton: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   glyphFallback: {
     fontSize: 28,
