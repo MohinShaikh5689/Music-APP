@@ -100,7 +100,47 @@ interface NowPlayingScreenProps {
   onClose: () => void;
 }
 
+/**
+ * Roughly how long the sheet takes to slide away, after which it can go.
+ *
+ * A little longer than the animation rather than exactly it: overrunning costs
+ * one idle tree for a fraction of a second, where coming up short snatches the
+ * sheet off the screen mid-slide.
+ */
+const CLOSE_ANIMATION_MS = 400;
+
+/**
+ * The player, kept out of the tree until it is opened.
+ *
+ * Every screen that shows the mini player renders one of these, and the tab
+ * screens all stay mounted behind whatever is on top - so a closed player was
+ * being rendered five or six times over. That would be affordable if it were
+ * static, but the sheet below follows the playback position four times a
+ * second, so every copy rebuilt a thousand-line tree that often to move a
+ * clock nobody could see. It was the largest thing the app did while
+ * apparently sitting still.
+ *
+ * It stays for a moment after closing so the dismissal still animates instead
+ * of the sheet vanishing on the spot.
+ */
 export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
+  const [present, setPresent] = useState(visible);
+
+  // Opening is immediate, and said during the render rather than after it, so
+  // the sheet is in the tree in time for the Modal to animate it in.
+  if (visible && !present) setPresent(true);
+
+  useEffect(() => {
+    if (visible) return;
+    const timer = setTimeout(() => setPresent(false), CLOSE_ANIMATION_MS);
+    return () => clearTimeout(timer);
+  }, [visible]);
+
+  if (!present) return null;
+  return <PlayerSheet visible={visible} onClose={onClose} />;
+}
+
+function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const theme = useTheme();
   const track = useActiveTrack();
   const progress = useProgress(250);

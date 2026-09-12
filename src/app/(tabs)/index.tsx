@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -281,184 +282,211 @@ export default function HomeScreen() {
     </Pressable>
   );
 
-  // Takes its own key: these are built inside maps, and a helper that returns
-  // an element has to carry one itself - React cannot infer it from the call.
-  const shelf = (key: string, title: string, children: React.ReactNode) => (
-    <View key={key} style={styles.shelf}>
-      <ThemedText style={styles.shelfTitle}>{title}</ThemedText>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.row}>
-        {children}
-      </ScrollView>
-    </View>
+  // A description of a shelf rather than the shelf itself: these are handed
+  // to a list now, which decides which of them are worth building at all.
+  const shelf = (key: string, title: string, children: React.ReactNode) => ({
+    key,
+    title,
+    children,
+  });
+
+  // Everything above the shelves, which is a fixed amount of page however many
+  // shelves there turn out to be.
+  const header = (
+    <>
+      <View style={styles.titleRow}>
+        <ThemedText style={styles.title}>Home</ThemedText>
+        {session && favourites.length ? (
+          <Pressable
+            onPress={() => setPicking(true)}
+            hitSlop={10}
+            style={({ pressed }) => pressed && styles.pressed}>
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              Artists
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {error ? (
+        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+          <ThemedText type="small" style={{ color: theme.danger }}>
+            {error}
+          </ThemedText>
+        </View>
+      ) : null}
+
+      {/* With no artists picked this page would be the same for everyone
+          and say nothing about why. Signing out is no longer a case to
+          handle here: there is no way into the app without an account. */}
+      {!favourites.length ? (
+        <Pressable
+          onPress={() => setPicking(true)}
+          style={({ pressed }) => [
+            styles.prompt,
+            { backgroundColor: theme.backgroundElement },
+            pressed && styles.pressed,
+          ]}>
+          <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            Choose a few and this page is built from them.
+          </ThemedText>
+        </Pressable>
+      ) : null}
+
+      {/* A grid rather than a shelf, and deliberately plain: these are the
+          rows someone opens most, so they are worth putting two to a line
+          at the top of the page instead of making people scroll sideways
+          for them. The song count is gone with the big cover - you know
+          what is in your own playlists. */}
+      {playlists.length ? (
+        <View style={styles.playlistGrid}>
+          {playlists.map((playlist) => (
+            <Pressable
+              key={playlist.id}
+              onPress={() =>
+                router.push({
+                  pathname: '/playlist/[id]',
+                  params: {
+                    id: playlist.id,
+                    name: playlist.name,
+                    imageUrl: playlist.imageUrl ?? '',
+                  },
+                })
+              }
+              style={({ pressed }) => [
+                styles.playlistTile,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              <Image
+                source={{ uri: playlist.imageUrl ?? undefined }}
+                contentFit="cover"
+                style={[styles.playlistTileArt, { backgroundColor: theme.background }]}
+              />
+              <ThemedText type="smallBold" numberOfLines={2} style={styles.playlistTileName}>
+                {playlist.name}
+              </ThemedText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </>
   );
+
+  const allShelves = [
+    recent.length
+      ? shelf(
+          'Recently played',
+          'Recently played',
+          recent.map((track, index) =>
+            artCard(
+              `recent-${track.videoId}`,
+              track.thumbnailUrl,
+              track.title,
+              track.artist,
+              // Played as the shelf itself, so what comes next is the rest of
+              // the history rather than nothing.
+              () => play(recent, index, `recent-${track.videoId}`)
+            )
+          )
+        )
+      : null,
+
+    ...favourites.slice(0, MAX_ARTIST_SHELVES).map((artist) => {
+      const tracks = artistShelves[artist.id];
+      if (!tracks?.length) return null;
+      return shelf(
+        artist.id,
+        artist.name,
+        tracks.map((track, index) =>
+          artCard(
+            `${artist.id}-${track.videoId}`,
+            track.thumbnailUrl,
+            track.title,
+            track.artist,
+            () => play(tracks, index, `${artist.id}-${track.videoId}`)
+          )
+        )
+      );
+    }),
+
+    similarArtists.length
+      ? shelf(
+          'similar-artists',
+          'Similar to your artists',
+          similarArtists.map((artist) =>
+            artCard(
+              artist.id,
+              artist.thumbnailUrl,
+              artist.name,
+              artist.subtitle,
+              () =>
+                router.push({
+                  pathname: '/artist/[id]',
+                  params: {
+                    id: artist.id,
+                    name: artist.name,
+                    thumbnailUrl: artist.thumbnailUrl ?? '',
+                  },
+                }),
+              true
+            )
+          )
+        )
+      : null,
+
+    ...(shelves ?? []).map((entry, index) =>
+      shelf(
+        // YouTube's shelves have no ids of their own and can repeat a title,
+        // so position is the only thing that tells them apart.
+        `${index}-${entry.title}`,
+        entry.title,
+        entry.items.map((item) =>
+          artCard(item.id, item.thumbnailUrl, item.title, item.subtitle, () => openShelfItem(item))
+        )
+      )
+    ),
+  ].filter((entry) => entry !== null);
 
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <ScrollView
+        {/* A list rather than one long scroller. This page runs to a couple of
+            dozen shelves of a dozen covers each, and building all of them up
+            front put several hundred image views on screen at once - which on
+            Android is the difference between scrolling and stuttering. Only
+            the shelves near the viewport are built now. */}
+        <FlatList
+          data={allShelves}
+          keyExtractor={(entry) => entry.key}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.text} />
           }
-          contentContainerStyle={{ paddingBottom: listBottomPadding }}>
-          <View style={styles.titleRow}>
-            <ThemedText style={styles.title}>Home</ThemedText>
-            {session && favourites.length ? (
-              <Pressable
-                onPress={() => setPicking(true)}
-                hitSlop={10}
-                style={({ pressed }) => pressed && styles.pressed}>
-                <ThemedText type="smallBold" style={{ color: theme.accent }}>
-                  Artists
-                </ThemedText>
-              </Pressable>
-            ) : null}
-          </View>
-
-          {error ? (
-            <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-              <ThemedText type="small" style={{ color: theme.danger }}>
-                {error}
-              </ThemedText>
+          contentContainerStyle={{ paddingBottom: listBottomPadding }}
+          ListHeaderComponent={header}
+          ListFooterComponent={
+            shelves === null ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null
+          }
+          // No getItemLayout: a shelf's height varies with how its titles wrap.
+          // A few either side of the viewport is enough that one is always
+          // built well before it is scrolled to.
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={7}
+          renderItem={({ item }) => (
+            <View style={styles.shelf}>
+              <ThemedText style={styles.shelfTitle}>{item.title}</ThemedText>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.row}>
+                {item.children}
+              </ScrollView>
             </View>
-          ) : null}
-
-          {/* With no artists picked this page would be the same for everyone
-              and say nothing about why. Signing out is no longer a case to
-              handle here: there is no way into the app without an account. */}
-          {!favourites.length ? (
-            <Pressable
-              onPress={() => setPicking(true)}
-              style={({ pressed }) => [
-                styles.prompt,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                Choose a few and this page is built from them.
-              </ThemedText>
-            </Pressable>
-          ) : null}
-
-          {/* A grid rather than a shelf, and deliberately plain: these are the
-              rows someone opens most, so they are worth putting two to a line
-              at the top of the page instead of making people scroll sideways
-              for them. The song count is gone with the big cover - you know
-              what is in your own playlists. */}
-          {playlists.length ? (
-            <View style={styles.playlistGrid}>
-              {playlists.map((playlist) => (
-                <Pressable
-                  key={playlist.id}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/playlist/[id]',
-                      params: {
-                        id: playlist.id,
-                        name: playlist.name,
-                        imageUrl: playlist.imageUrl ?? '',
-                      },
-                    })
-                  }
-                  style={({ pressed }) => [
-                    styles.playlistTile,
-                    { backgroundColor: theme.backgroundElement },
-                    pressed && styles.pressed,
-                  ]}>
-                  <Image
-                    source={{ uri: playlist.imageUrl ?? undefined }}
-                    contentFit="cover"
-                    style={[styles.playlistTileArt, { backgroundColor: theme.background }]}
-                  />
-                  <ThemedText type="smallBold" numberOfLines={2} style={styles.playlistTileName}>
-                    {playlist.name}
-                  </ThemedText>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-
-          {recent.length
-            ? shelf(
-                'Recently played',
-                'Recently played',
-                recent.map((track, index) =>
-                  artCard(
-                    `recent-${track.videoId}`,
-                    track.thumbnailUrl,
-                    track.title,
-                    track.artist,
-                    // Played as the shelf itself, so what comes next is the
-                    // rest of the history rather than nothing.
-                    () => play(recent, index, `recent-${track.videoId}`)
-                  )
-                )
-              )
-            : null}
-
-          {favourites.slice(0, MAX_ARTIST_SHELVES).map((artist) => {
-            const tracks = artistShelves[artist.id];
-            if (!tracks?.length) return null;
-            return shelf(
-              artist.id,
-              artist.name,
-              tracks.map((track, index) =>
-                artCard(
-                  `${artist.id}-${track.videoId}`,
-                  track.thumbnailUrl,
-                  track.title,
-                  track.artist,
-                  () => play(tracks, index, `${artist.id}-${track.videoId}`)
-                )
-              )
-            );
-          })}
-
-          {similarArtists.length
-            ? shelf(
-                'similar-artists',
-                'Similar to your artists',
-                similarArtists.map((artist) =>
-                  artCard(
-                    artist.id,
-                    artist.thumbnailUrl,
-                    artist.name,
-                    artist.subtitle,
-                    () =>
-                      router.push({
-                        pathname: '/artist/[id]',
-                        params: {
-                          id: artist.id,
-                          name: artist.name,
-                          thumbnailUrl: artist.thumbnailUrl ?? '',
-                        },
-                      }),
-                    true
-                  )
-                )
-              )
-            : null}
-
-          {shelves === null ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
-
-          {(shelves ?? []).map((entry, index) =>
-            shelf(
-              // YouTube's shelves have no ids of their own and can repeat a
-              // title, so position is the only thing that tells them apart.
-              `${index}-${entry.title}`,
-              entry.title,
-              entry.items.map((item) =>
-                artCard(item.id, item.thumbnailUrl, item.title, item.subtitle, () =>
-                  openShelfItem(item)
-                )
-              )
-            )
           )}
-        </ScrollView>
+        />
       </SafeAreaView>
 
       <ArtistPickerSheet
