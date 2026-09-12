@@ -844,6 +844,24 @@ const styles = StyleSheet.create({
 });
 
 /**
+ * The estimate, rounded to something a person would say out loud.
+ *
+ * Deliberately coarse: it is built from how fast the last few songs went, so
+ * a figure to the second would be a precision the number does not have, and
+ * would jitter every time a long song followed a short one.
+ */
+function timeLeft(seconds: number | null): string | null {
+  if (seconds === null || seconds < 1) return null;
+  if (seconds < 90) return 'under a minute left';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `about ${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!rest) return hours === 1 ? 'about an hour left' : `about ${hours} hr left`;
+  return `about ${hours} hr ${rest} min left`;
+}
+
+/**
  * The one line under the song count that says where this playlist stands.
  *
  * While it runs it names the song rather than only counting, because a count
@@ -856,9 +874,11 @@ function offlineLabel(offline: PlaylistDownloadState): string | null {
   if (offline.working) {
     const done = `${Math.min(offline.have + 1, offline.total)} of ${offline.total}`;
     const percent = `${Math.round(offline.fraction * 100)}%`;
-    return offline.activeTitle
-      ? `${percent} · ${done} · ${offline.activeTitle}`
-      : `${percent} · ${done}`;
+    // The remaining time goes ahead of the song's name: on a playlist long
+    // enough to leave running, how much longer is the question being asked,
+    // and the name is only there to show the queue is alive.
+    const parts = [percent, done, timeLeft(offline.etaSeconds), offline.activeTitle];
+    return parts.filter(Boolean).join(' · ');
   }
   if (offline.failed) {
     return offline.failed === 1
