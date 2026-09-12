@@ -2,6 +2,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { enableFreeze } from 'react-native-screens';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthGate } from '@/components/auth-gate';
@@ -9,6 +10,15 @@ import { AuthProvider } from '@/lib/auth';
 import { InnertubeBridge } from '@/lib/innertube/InnertubeBridge';
 
 SplashScreen.preventAutoHideAsync();
+
+// A tab that is not on screen, and any page a pushed one covers, stops
+// re-rendering until it is looked at again. Without this every mounted screen
+// goes on answering each store it subscribed to - the queue, the downloads,
+// the playback position - so opening a playlist over the home page meant the
+// home page's shelves re-rendered alongside it for as long as it was open, to
+// draw a picture nobody was being shown. The screens are kept rather than
+// unmounted, so scroll position and loaded shelves survive.
+enableFreeze(true);
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
