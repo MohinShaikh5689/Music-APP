@@ -16,6 +16,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ColorTint } from '@/components/color-tint';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonTrackRows } from '@/components/skeleton';
 import { DraggableTrackList } from '@/components/draggable-track-list';
 import { GlassSurface } from '@/components/glass-surface';
 import { ProgressRing } from '@/components/progress-ring';
@@ -26,6 +28,7 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useDownloads } from '@/hooks/use-downloads';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX } from '@/lib/artwork';
 import { confirmDestructive } from '@/lib/confirm';
 import {
@@ -34,6 +37,7 @@ import {
   playlistDownloadState,
   removePlaylistDownload,
   removeTrackDownload,
+  savedPlaylistTracks,
   type PlaylistDownloadState,
 } from '@/lib/downloads';
 import { averageArtworkColor } from '@/lib/artwork-color';
@@ -121,7 +125,11 @@ export default function PlaylistPage() {
   useEffect(() => {
     if (!playlistId) return;
     let cancelled = false;
-    getPlaylist(playlistId)
+    // Offline the answer is already known: this playlist's downloaded copy, or
+    // nothing. Asking the server first only added the wait for it to fail.
+    const offlineCopy = noConnection ? savedPlaylistTracks(playlistId) : null;
+
+    if (!noConnection) getPlaylist(playlistId)
       .then((playlist) => {
         if (cancelled || !playlist) return;
         setImageUrl(playlist.imageUrl);
@@ -129,11 +137,13 @@ export default function PlaylistPage() {
       })
       .catch(() => {});
 
-    getPlaylistTracks(playlistId)
+    (offlineCopy ? Promise.resolve(offlineCopy) : getPlaylistTracks(playlistId))
       .then(async (result) => {
         if (cancelled) return;
         setTracks(result);
         setError(null);
+        // A cover write is a request too, and the copy is not news to the server.
+        if (offlineCopy) return;
         // Catches up the playlists that were made before songs started
         // bringing a cover with them. The write only lands on a playlist that
         // has none, so opening one that does costs a no-op.
@@ -143,9 +153,18 @@ export default function PlaylistPage() {
         if (!cancelled) setImageUrl((current) => current ?? first);
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load the playlist');
+        if (cancelled) return;
+        // A downloaded playlist opens from what was saved with it. This is the
+        // case that matters most - no connection - and the page is otherwise
+        // the one place those songs can be played from.
+        const saved = savedPlaylistTracks(playlistId);
+        if (saved) {
+          console.warn('Playlist could not be loaded; showing the downloaded copy', err);
+          setTracks(saved);
+          setError(null);
+          return;
         }
+        setError(friendlyError(err, 'Could not load the playlist'));
       })
       .finally(() => {
         if (!cancelled) setRefreshing(false);
@@ -153,7 +172,9 @@ export default function PlaylistPage() {
     return () => {
       cancelled = true;
     };
-  }, [playlistId, reloadToken]);
+    // The connection coming back loads the playlist from the server again, so
+    // anything changed on another device replaces the downloaded copy.
+  }, [playlistId, reloadToken, noConnection]);
 
   // The page takes its colour from the cover, so it changes with the cover.
   useEffect(() => {
@@ -179,7 +200,7 @@ export default function PlaylistPage() {
       const art = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
       if (art) Image.prefetch(art).catch(() => {});
       playTrack(track, { queue: tracks ?? [track], index }).catch((err) =>
-        setError(err instanceof Error ? err.message : 'Playback failed')
+        setError(friendlyError(err, 'Playback failed'))
       );
     },
     [tracks]
@@ -202,7 +223,7 @@ export default function PlaylistPage() {
     const art = artworkUrl(order[0].thumbnailUrl, FULL_ART_PX);
     if (art) Image.prefetch(art).catch(() => {});
     playTrack(order[0], { queue: order, index: 0 }).catch((err) =>
-      setError(err instanceof Error ? err.message : 'Playback failed')
+      setError(friendlyError(err, 'Playback failed'))
     );
   }, [tracks]);
 
@@ -228,7 +249,7 @@ export default function PlaylistPage() {
           refreshLikes(userId).catch(() => {});
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not remove that song');
+        setError(friendlyError(err, 'Could not remove that song'));
         refresh();
       }
     },
@@ -324,7 +345,7 @@ export default function PlaylistPage() {
       setEditingImage(false);
       setError(null);
     } catch (err) {
-      setImageError(err instanceof Error ? err.message : 'Could not save the cover');
+      setImageError(friendlyError(err, 'Could not save the cover'));
     } finally {
       setSavingImage(false);
     }
@@ -338,7 +359,7 @@ export default function PlaylistPage() {
       setTracks(next);
       setPlaylistOrder(playlistId, next).catch((err) => {
         setTracks(previous);
-        setError(err instanceof Error ? err.message : 'Could not save the new order');
+        setError(friendlyError(err, 'Could not save the new order'));
       });
     },
     [playlistId, tracks]
@@ -377,7 +398,7 @@ export default function PlaylistPage() {
             await deletePlaylist(playlistId);
             router.back();
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Could not delete the playlist');
+            setError(friendlyError(err, 'Could not delete the playlist'));
           }
         },
       },
@@ -546,13 +567,9 @@ export default function PlaylistPage() {
         </Pressable>
       </View>
 
-      {error ? (
-        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-          <ThemedText type="small" style={{ color: theme.danger }}>
-            {error}
-          </ThemedText>
-        </View>
-      ) : null}
+      {/* Retry while the songs never arrived; after that, errors are about one
+          song or one change, and the page itself is fine. */}
+      <ErrorBanner message={error} onRetry={tracks === null ? refresh : undefined} />
 
       {/* Part of the header, so it scrolls away with it rather than taking a
           strip of every screenful of songs. */}
@@ -649,7 +666,7 @@ export default function PlaylistPage() {
                   : 'Nothing here yet. Add songs from the player.'}
               </ThemedText>
             ) : (
-              <ActivityIndicator color={theme.text} style={styles.empty} />
+              <SkeletonTrackRows />
             )
           }
         />
@@ -691,7 +708,7 @@ export default function PlaylistPage() {
                   setSuggestionNonce((nonce) => nonce + 1);
                 } catch (err) {
                   setImageError(
-                    err instanceof Error ? err.message : 'Could not find a picture for that name'
+                    friendlyError(err, 'Could not find a picture for that name')
                   );
                 } finally {
                   setSuggesting(false);

@@ -1,3 +1,5 @@
+import { localStore } from './local-store';
+import { isOffline } from './network';
 import { PLAYLISTS_TABLE, PLAYLIST_TRACKS_TABLE, supabase } from './supabase';
 import type { TrackSummary } from './music';
 
@@ -36,22 +38,76 @@ function toTrack(row: TrackRow): TrackSummary {
   };
 }
 
-export async function listPlaylists(): Promise<Playlist[]> {
-  // The count comes back as an aggregate on the join rather than a second
-  // round trip per playlist.
-  const { data, error } = await supabase
-    .from(PLAYLISTS_TABLE)
-    .select(`id, name, image_url, created_at, ${PLAYLIST_TRACKS_TABLE}(count)`)
-    .order('created_at', { ascending: false });
-  if (error) throw error;
+/**
+ * The last playlist listing that came back, kept on the device per account.
+ *
+ * Without it there is no way to reach a downloaded playlist offline: the
+ * library and the home page both list playlists from the server, so with no
+ * connection they showed nothing to open. Keyed by account so a second account
+ * signing in on this phone never sees the first one's playlists.
+ */
+const LISTING_CACHE_PREFIX = 'playlists.listing.';
 
-  return (data ?? []).map((row: any) => ({
-    id: row.id,
-    name: row.name,
-    imageUrl: row.image_url ?? undefined,
-    createdAt: row.created_at,
-    trackCount: row[PLAYLIST_TRACKS_TABLE]?.[0]?.count ?? 0,
-  }));
+async function listingCacheKey(): Promise<string | null> {
+  // Read from the session stored on the device, which needs no connection.
+  const { data } = await supabase.auth.getSession();
+  const userId = data.session?.user.id;
+  return userId ? `${LISTING_CACHE_PREFIX}${userId}` : null;
+}
+
+function readListing(cacheKey: string | null): Playlist[] | null {
+  const cached = cacheKey ? localStore.get(cacheKey) : null;
+  if (!cached) return null;
+  try {
+    return JSON.parse(cached) as Playlist[];
+  } catch {
+    // An unreadable copy is no copy.
+    return null;
+  }
+}
+
+export async function listPlaylists(): Promise<Playlist[]> {
+  const cacheKey = await listingCacheKey().catch(() => null);
+  // Offline the request can only fail, and only after waiting to, so the last
+  // listing is the answer straight away.
+  if (isOffline()) {
+    const cached = readListing(cacheKey);
+    if (cached) return cached;
+  }
+  try {
+    // The count comes back as an aggregate on the join rather than a second
+    // round trip per playlist.
+    const { data, error } = await supabase
+      .from(PLAYLISTS_TABLE)
+      .select(`id, name, image_url, created_at, ${PLAYLIST_TRACKS_TABLE}(count)`)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+
+    const playlists = (data ?? []).map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      imageUrl: row.image_url ?? undefined,
+      createdAt: row.created_at,
+      trackCount: row[PLAYLIST_TRACKS_TABLE]?.[0]?.count ?? 0,
+    }));
+    if (cacheKey) {
+      try {
+        localStore.set(cacheKey, JSON.stringify(playlists));
+      } catch {
+        // Remembering is for offline; this listing is still the answer.
+      }
+    }
+    return playlists;
+  } catch (err) {
+    // The last listing is a better answer than none, and with no connection it
+    // is the only way to get to the playlists that were downloaded for it.
+    const cached = readListing(cacheKey);
+    if (cached) {
+      console.warn('Playlists could not be listed; showing the last listing', err);
+      return cached;
+    }
+    throw err;
+  }
 }
 
 export async function createPlaylist(name: string, userId: string): Promise<Playlist> {

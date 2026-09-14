@@ -2,7 +2,15 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
@@ -11,16 +19,25 @@ import { ArtistRow } from '@/components/artist-row';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonTrackRows } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError, playbackErrorText } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { openTrackArtist } from '@/lib/open-artist';
 import { shareTrack } from '@/lib/share';
-import { searchArtists, searchTracks, type ArtistSummary, type TrackSummary } from '@/lib/music';
+import {
+  getSearchSuggestions,
+  searchArtists,
+  searchTracks,
+  type ArtistSummary,
+  type TrackSummary,
+} from '@/lib/music';
 import {
   addToQueue,
   getQueueSnapshot,
@@ -38,6 +55,12 @@ import {
 
 const ROW_ART_SIZE = 52;
 const SEARCH_BAR_HEIGHT = 40;
+/**
+ * How long typing has to pause before suggestions are asked for. Short enough
+ * to feel like they follow the text, long enough that a word typed quickly is
+ * one request rather than one per letter.
+ */
+const SUGGEST_DELAY_MS = 250;
 
 const SCOPES = [
   { key: 'songs', label: 'Songs' },
@@ -54,6 +77,13 @@ export default function SearchScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState(getRecentSearches);
+  /** The text the results on screen were searched for. */
+  const [searched, setSearched] = useState('');
+  // Keyed by the text they answer, so a slow reply for an older prefix can
+  // never be shown under what has been typed since.
+  const [suggestionsFor, setSuggestionsFor] = useState<{ text: string; items: string[] } | null>(
+    null
+  );
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
   // Kept apart from actionsFor: the menu closes as the picker opens, so one
   // piece of state cannot hold both.
@@ -85,7 +115,9 @@ export default function SearchScreen() {
   // Derived rather than mirrored into state via an effect: the player's error
   // clears itself once the service recovers onto a fresh stream URL, so a
   // copy would have to be manually un-set again and could linger stale.
-  const displayedError = playbackErrorMessage ?? error;
+  // The player's code and message stay in the log above; on screen it is only
+  // ever "this song did not play".
+  const displayedError = playbackErrorMessage ? playbackErrorText() : error;
 
   const runSearch = useCallback(
     // The text is passed in by a recent search, which is set into the field in
@@ -94,6 +126,7 @@ export default function SearchScreen() {
       const trimmed = text.trim();
       if (!trimmed) return;
       setRecent(rememberSearch(trimmed));
+      setSearched(trimmed);
       setLoading(true);
       setError(null);
       try {
@@ -103,7 +136,7 @@ export default function SearchScreen() {
           setResults(await searchTracks(trimmed));
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Search failed');
+        setError(friendlyError(err, 'Search failed'));
       } finally {
         setLoading(false);
       }
@@ -123,11 +156,38 @@ export default function SearchScreen() {
 
   const onPickRecent = useCallback(
     (text: string) => {
+      // A tap on a suggestion or a recent search is the search being made, the
+      // same as pressing the keyboard's search key - which is what put the
+      // keyboard away, and a tap here never did.
+      Keyboard.dismiss();
       setQuery(text);
       runSearch(scope, text);
     },
     [scope, runSearch]
   );
+
+  // Suggestions follow the text while it is being typed, and give way to the
+  // results once it is searched for.
+  const typed = query.trim();
+  const typing = !!typed && typed !== searched;
+  useEffect(() => {
+    if (!typing) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      getSearchSuggestions(typed)
+        .then((items) => {
+          if (!cancelled) setSuggestionsFor({ text: typed, items });
+        })
+        .catch(() => {
+          // A suggestion is a shortcut, not the search; typing still works.
+        });
+    }, SUGGEST_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [typed, typing]);
+  const suggestions = typing && suggestionsFor?.text === typed ? suggestionsFor.items : [];
 
   const onSelectTrack = useCallback(
     async (track: TrackSummary, index: number, queueTracks: TrackSummary[]) => {
@@ -143,7 +203,7 @@ export default function SearchScreen() {
           onDiagnostic: (message) => console.log('Playback diagnostic:', message),
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Playback failed');
+        setError(friendlyError(err, 'Playback failed'));
       }
     },
     []
@@ -249,13 +309,12 @@ export default function SearchScreen() {
 
         <OfflineBanner />
 
-        {displayedError && (
-          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-            <ThemedText type="small" style={{ color: theme.danger }}>
-              {displayedError}
-            </ThemedText>
-          </View>
-        )}
+        <ErrorBanner
+          message={displayedError}
+          // Only a search that failed can be tried again from here; a song that
+          // did not play is retried by playing it.
+          onRetry={error && !playbackErrorMessage && typed ? () => runSearch() : undefined}
+        />
 
         {/* One pill rather than two chips. These are two states of one
             choice, not two separate things to switch on, and a single track
@@ -289,7 +348,44 @@ export default function SearchScreen() {
 
         {/* An empty field is someone about to search, and most searches are
             ones made before - so that is when the last few are offered. */}
-        {!query.trim() && recent.length ? (
+        {suggestions.length ? (
+          <FlatList
+            data={suggestions}
+            keyExtractor={(item) => item}
+            style={styles.list}
+            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({ item }) => (
+              <Pressable
+                onPress={() => onPickRecent(item)}
+                style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                  size={17}
+                  tintColor={theme.textSecondary}
+                  fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
+                />
+                <ThemedText numberOfLines={1} style={styles.recentText}>
+                  {item}
+                </ThemedText>
+                {/* Into the field without searching, to keep typing from it -
+                    the same arrow every search box uses for that. */}
+                <Pressable
+                  onPress={() => setQuery(`${item} `)}
+                  hitSlop={10}
+                  accessibilityLabel={`Fill in ${item}`}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <SymbolView
+                    name={{ ios: 'arrow.up.left', android: 'north_west', web: 'north_west' }}
+                    size={15}
+                    tintColor={theme.textSecondary}
+                    fallback={<ThemedText themeColor="textSecondary">↖</ThemedText>}
+                  />
+                </Pressable>
+              </Pressable>
+            )}
+          />
+        ) : !query.trim() && recent.length ? (
           <FlatList
             data={recent}
             keyExtractor={(item) => item}
@@ -357,7 +453,9 @@ export default function SearchScreen() {
                     {query.trim() ? 'No artists found' : 'Search for an artist'}
                   </ThemedText>
                 </View>
-              ) : null
+              ) : (
+                <SkeletonTrackRows art={ROW_ART_SIZE} />
+              )
             }
             renderItem={({ item }) => (
               <ArtistRow
@@ -396,7 +494,9 @@ export default function SearchScreen() {
                       : 'Search to find something to play'}
                   </ThemedText>
                 </View>
-              ) : null
+              ) : (
+                <SkeletonTrackRows art={ROW_ART_SIZE} />
+              )
             }
             renderItem={({ item, index }) => {
               const isActive = activeTrack?.videoId === item.videoId;
@@ -404,6 +504,7 @@ export default function SearchScreen() {
               return (
                 <Pressable
                   onPress={() => onSelectTrack(item, index, results)}
+                  onLongPress={() => setActionsFor(item)}
                   style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                   {item.thumbnailUrl ? (
                     <Image

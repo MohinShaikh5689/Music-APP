@@ -158,6 +158,28 @@ export async function searchArtists(query: string): Promise<ArtistSummary[]> {
     }));
 }
 
+/** How many suggestions are worth a row each under the field. */
+const MAX_SUGGESTIONS = 8;
+
+/**
+ * What YouTube Music would complete the text to, as plain strings.
+ *
+ * The same list its own search box shows while typing. The response mixes
+ * suggestions with entries from the account's own search history, which this
+ * client has none of, so only the text of each is kept, once.
+ */
+export async function getSearchSuggestions(query: string): Promise<string[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const yt = await getClient();
+  const sections = await yt.music.getSearchSuggestions(trimmed);
+  const texts = sections
+    .flatMap((section) => [...(section.contents ?? [])])
+    .map((item) => (item as { suggestion?: { toString(): string } }).suggestion?.toString().trim())
+    .filter((text): text is string => !!text);
+  return [...new Set(texts)].slice(0, MAX_SUGGESTIONS);
+}
+
 /**
  * The "Top songs" shelf on an artist page holds only about five entries, but
  * carries an endpoint to the playlist with their full catalogue - following it

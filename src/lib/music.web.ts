@@ -4,6 +4,7 @@
 export {
   searchTracks,
   searchArtists,
+  getSearchSuggestions,
   getArtist,
   getHomeFeed,
   getYouTubePlaylist,

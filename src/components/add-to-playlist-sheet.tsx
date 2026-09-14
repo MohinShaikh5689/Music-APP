@@ -17,6 +17,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { useAuth } from '@/lib/auth';
 import type { TrackSummary } from '@/lib/music';
 import { addTrackToPlaylist, createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
@@ -52,7 +53,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
         if (!cancelled) setPlaylists(result);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load playlists');
+        if (!cancelled) setError(friendlyError(err, 'Could not load playlists'));
       });
     return () => {
       cancelled = true;
@@ -68,7 +69,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
         await addTrackToPlaylist(playlist.id, track);
         setSaved(playlist.name);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not add the song');
+        setError(friendlyError(err, 'Could not add the song'));
       } finally {
         setSavingTo(null);
       }
@@ -87,7 +88,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
       setName('');
       await add(playlist);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the playlist');
+      setError(friendlyError(err, 'Could not create the playlist'));
     } finally {
       setSavingTo(null);
     }

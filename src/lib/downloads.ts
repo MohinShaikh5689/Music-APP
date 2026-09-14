@@ -246,6 +246,23 @@ export function getDownloadsSnapshot(): DownloadsSnapshot {
   return snapshot!;
 }
 
+/**
+ * A downloaded playlist's songs, as they were when it was saved, or null for a
+ * playlist that is not downloaded.
+ *
+ * For opening the playlist with no connection: its song list normally comes
+ * from the server, and offline that request fails - which left a playlist that
+ * was saved precisely to play offline refusing to open at all. The full record
+ * of each song is kept here for as long as a playlist wants it, so the list can
+ * be rebuilt with nothing to ask.
+ */
+export function savedPlaylistTracks(playlistId: string): TrackSummary[] | null {
+  const current = read();
+  const ids = current.playlists[playlistId];
+  if (!ids) return null;
+  return ids.map((videoId) => current.wanted[videoId]).filter((track): track is TrackSummary => !!track);
+}
+
 export function isDownloaded(videoId: string): boolean {
   return !!read().saved[videoId];
 }
