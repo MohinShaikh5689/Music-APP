@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ColorTint } from '@/components/color-tint';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -16,7 +17,9 @@ import { artworkUrl, FULL_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
 import { getAlbumTracks, type TrackSummary } from '@/lib/music';
-import { addToQueue, playTrack } from '@/lib/player';
+import { openTrackArtist } from '@/lib/open-artist';
+import { shareTrack } from '@/lib/share';
+import { addToQueue, playNext, playTrack } from '@/lib/player';
 import { shuffled } from '@/lib/shuffle';
 
 /** The cover is the centrepiece, as on the playlist page. */
@@ -45,6 +48,9 @@ export default function AlbumPage() {
   const [loaded, setLoaded] = useState<{ id: string; tracks: TrackSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
+  // Kept apart from actionsFor: the menu closes as the picker opens, so one
+  // piece of state cannot hold both.
+  const [savingToPlaylist, setSavingToPlaylist] = useState<TrackSummary | null>(null);
   const [tint, setTint] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding();
 
@@ -97,6 +103,15 @@ export default function AlbumPage() {
 
   const actions: TrackAction[] = [
     {
+      key: 'next',
+      label: 'Play next',
+      icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
+      onPress: (track) => {
+        setActionsFor(null);
+        playNext(track).catch(() => {});
+      },
+    },
+    {
       key: 'queue',
       label: 'Add to the queue',
       icon: { ios: 'text.badge.plus', android: 'queue_music', web: 'queue_music' },
@@ -111,11 +126,29 @@ export default function AlbumPage() {
       icon: { ios: 'person', android: 'person', web: 'person' },
       onPress: (track) => {
         setActionsFor(null);
-        if (!track.artistId) return;
-        router.push({
-          pathname: '/artist/[id]',
-          params: { id: track.artistId, name: track.artist },
-        });
+        openTrackArtist(track)
+          .then((opened) => {
+            if (!opened) setError('Could not find this artist');
+          })
+          .catch(() => setError('Could not find this artist'));
+      },
+    },
+    {
+      key: 'playlist',
+      label: 'Save to playlist',
+      icon: { ios: 'plus.rectangle.on.folder', android: 'playlist_add', web: 'playlist_add' },
+      onPress: (track) => {
+        setActionsFor(null);
+        setSavingToPlaylist(track);
+      },
+    },
+    {
+      key: 'share',
+      label: 'Share',
+      icon: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
+      onPress: (track) => {
+        setActionsFor(null);
+        shareTrack(track).catch(() => {});
       },
     },
   ];
@@ -272,6 +305,12 @@ export default function AlbumPage() {
       </Pressable>
 
       <TrackActionsSheet track={actionsFor} actions={actions} onClose={() => setActionsFor(null)} />
+
+      <AddToPlaylistSheet
+        visible={!!savingToPlaylist}
+        track={savingToPlaylist}
+        onClose={() => setSavingToPlaylist(null)}
+      />
 
       <MiniPlayer hasTabBar={false} />
     </ThemedView>

@@ -13,6 +13,7 @@ import {
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ArtistInfoSheet } from '@/components/artist-info-sheet';
 import { ArtworkHeader } from '@/components/artwork-header';
 import { ColorTint } from '@/components/color-tint';
@@ -39,7 +40,8 @@ import {
   type ArtistDetail,
   type TrackSummary,
 } from '@/lib/music';
-import { addToQueue, playTrack } from '@/lib/player';
+import { addToQueue, playNext, playTrack } from '@/lib/player';
+import { shareTrack } from '@/lib/share';
 import { shuffled } from '@/lib/shuffle';
 
 const PLAY_BUTTON = 76;
@@ -93,6 +95,9 @@ export default function ArtistPage() {
   const [showInfo, setShowInfo] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
+  // Kept apart from actionsFor: the menu closes as the picker opens, so one
+  // piece of state cannot hold both.
+  const [savingToPlaylist, setSavingToPlaylist] = useState<TrackSummary | null>(null);
   const [tint, setTint] = useState<string | null>(null);
   // The colour runs from the picture to the end of the page, so it needs the
   // height of the whole scrollable content rather than a fixed distance.
@@ -181,12 +186,39 @@ export default function ArtistPage() {
   /** The row menu. Closed before anything happens, so nothing acts behind it. */
   const trackActions: TrackAction[] = [
     {
+      key: 'next',
+      label: 'Play next',
+      icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
+      onPress: (song) => {
+        setActionsFor(null);
+        playNext(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
       key: 'queue',
       label: 'Add to queue',
       icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
       onPress: (song) => {
         setActionsFor(null);
         addToQueue(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
+      key: 'playlist',
+      label: 'Save to playlist',
+      icon: { ios: 'plus.rectangle.on.folder', android: 'playlist_add', web: 'playlist_add' },
+      onPress: (song) => {
+        setActionsFor(null);
+        setSavingToPlaylist(song);
+      },
+    },
+    {
+      key: 'share',
+      label: 'Share',
+      icon: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
+      onPress: (song) => {
+        setActionsFor(null);
+        shareTrack(song).catch(() => {});
       },
     },
   ];
@@ -421,6 +453,12 @@ export default function ArtistPage() {
           track={actionsFor}
           actions={trackActions}
           onClose={() => setActionsFor(null)}
+        />
+
+        <AddToPlaylistSheet
+          visible={!!savingToPlaylist}
+          track={savingToPlaylist}
+          onClose={() => setSavingToPlaylist(null)}
         />
 
         <MiniPlayer hasTabBar={false} />

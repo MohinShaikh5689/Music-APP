@@ -50,6 +50,7 @@ import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-
 import { useAuth } from '@/lib/auth';
 import { getLikedSnapshot, subscribeToLikes, toggleLike } from '@/lib/likes';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
+import { shareTrack } from '@/lib/share';
 import { useDownloads } from '@/hooks/use-downloads';
 import { countIsrcCandidates, tryNextIsrcCandidate } from '@/lib/isrc';
 import {
@@ -520,6 +521,19 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
         setAddingToPlaylist(true);
       },
     },
+    ...(queuedTrack
+      ? [
+          {
+            key: 'share',
+            label: 'Share',
+            icon: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
+            onPress: () => {
+              setMenuOpen(false);
+              shareTrack(queuedTrack).catch(() => {});
+            },
+          } as TrackAction,
+        ]
+      : []),
   ];
 
   const queueActions: TrackAction[] = [

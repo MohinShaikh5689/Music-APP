@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { OfflineBanner } from '@/components/offline-banner';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -307,6 +308,8 @@ export default function HomeScreen() {
           </Pressable>
         ) : null}
       </View>
+
+      <OfflineBanner />
 
       {error ? (
         <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>

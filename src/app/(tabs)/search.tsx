@@ -10,6 +10,7 @@ import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ArtistRow } from '@/components/artist-row';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { OfflineBanner } from '@/components/offline-banner';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -17,8 +18,23 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
+import { openTrackArtist } from '@/lib/open-artist';
+import { shareTrack } from '@/lib/share';
 import { searchArtists, searchTracks, type ArtistSummary, type TrackSummary } from '@/lib/music';
-import { addToQueue, getQueueSnapshot, playTrack, setupPlayer, subscribeToQueue } from '@/lib/player';
+import {
+  addToQueue,
+  getQueueSnapshot,
+  playNext,
+  playTrack,
+  setupPlayer,
+  subscribeToQueue,
+} from '@/lib/player';
+import {
+  clearRecentSearches,
+  forgetSearch,
+  getRecentSearches,
+  rememberSearch,
+} from '@/lib/recent-searches';
 
 const ROW_ART_SIZE = 52;
 const SEARCH_BAR_HEIGHT = 40;
@@ -37,6 +53,7 @@ export default function SearchScreen() {
   const [artists, setArtists] = useState<ArtistSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recent, setRecent] = useState(getRecentSearches);
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
   // Kept apart from actionsFor: the menu closes as the picker opens, so one
   // piece of state cannot hold both.
@@ -71,9 +88,12 @@ export default function SearchScreen() {
   const displayedError = playbackErrorMessage ?? error;
 
   const runSearch = useCallback(
-    async (searchScope: Scope = scope) => {
-      const trimmed = query.trim();
+    // The text is passed in by a recent search, which is set into the field in
+    // the same tap and so is not in `query` yet.
+    async (searchScope: Scope = scope, text: string = query) => {
+      const trimmed = text.trim();
       if (!trimmed) return;
+      setRecent(rememberSearch(trimmed));
       setLoading(true);
       setError(null);
       try {
@@ -101,6 +121,14 @@ export default function SearchScreen() {
     [query, runSearch]
   );
 
+  const onPickRecent = useCallback(
+    (text: string) => {
+      setQuery(text);
+      runSearch(scope, text);
+    },
+    [scope, runSearch]
+  );
+
   const onSelectTrack = useCallback(
     async (track: TrackSummary, index: number, queueTracks: TrackSummary[]) => {
       setError(null);
@@ -124,6 +152,15 @@ export default function SearchScreen() {
   /** The row menu. Closed before anything happens, so nothing acts behind it. */
   const trackActions: TrackAction[] = [
     {
+      key: 'next',
+      label: 'Play next',
+      icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
+      onPress: (song) => {
+        setActionsFor(null);
+        playNext(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
       key: 'queue',
       label: 'Add to queue',
       icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
@@ -139,6 +176,28 @@ export default function SearchScreen() {
       onPress: (song) => {
         setActionsFor(null);
         setSavingToPlaylist(song);
+      },
+    },
+    {
+      key: 'artist',
+      label: 'Go to the artist',
+      icon: { ios: 'person', android: 'person', web: 'person' },
+      onPress: (song) => {
+        setActionsFor(null);
+        openTrackArtist(song)
+          .then((opened) => {
+            if (!opened) setError('Could not find this artist');
+          })
+          .catch(() => setError('Could not find this artist'));
+      },
+    },
+    {
+      key: 'share',
+      label: 'Share',
+      icon: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
+      onPress: (song) => {
+        setActionsFor(null);
+        shareTrack(song).catch(() => {});
       },
     },
   ];
@@ -188,6 +247,8 @@ export default function SearchScreen() {
           ) : null}
         </GlassSurface>
 
+        <OfflineBanner />
+
         {displayedError && (
           <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
             <ThemedText type="small" style={{ color: theme.danger }}>
@@ -226,7 +287,60 @@ export default function SearchScreen() {
           </View>
         </GlassSurface>
 
-        {scope === 'artists' ? (
+        {/* An empty field is someone about to search, and most searches are
+            ones made before - so that is when the last few are offered. */}
+        {!query.trim() && recent.length ? (
+          <FlatList
+            data={recent}
+            keyExtractor={(item) => item}
+            style={styles.list}
+            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              <View style={styles.recentHeader}>
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  Recent searches
+                </ThemedText>
+                <Pressable
+                  onPress={() => setRecent(clearRecentSearches())}
+                  hitSlop={10}
+                  accessibilityLabel="Clear recent searches"
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <ThemedText type="small" themeColor="accent">
+                    Clear
+                  </ThemedText>
+                </Pressable>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <Pressable
+                onPress={() => onPickRecent(item)}
+                style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
+                  size={17}
+                  tintColor={theme.textSecondary}
+                  fallback={<ThemedText themeColor="textSecondary">↺</ThemedText>}
+                />
+                <ThemedText numberOfLines={1} style={styles.recentText}>
+                  {item}
+                </ThemedText>
+                <Pressable
+                  onPress={() => setRecent(forgetSearch(item))}
+                  hitSlop={10}
+                  accessibilityLabel={`Remove ${item} from recent searches`}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <SymbolView
+                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                    size={14}
+                    tintColor={theme.textSecondary}
+                    fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
+                  />
+                </Pressable>
+              </Pressable>
+            )}
+          />
+        ) : scope === 'artists' ? (
           <FlatList
             data={artists}
             keyExtractor={(item) => item.id}
@@ -429,6 +543,22 @@ const styles = StyleSheet.create({
   emptyState: {
     paddingTop: Spacing.six,
     alignItems: 'center',
+  },
+  recentHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: Spacing.two,
+  },
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+  },
+  recentText: {
+    flex: 1,
+    fontSize: 16,
   },
   row: {
     flexDirection: 'row',

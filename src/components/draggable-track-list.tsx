@@ -70,6 +70,13 @@ interface DraggableTrackListProps {
    * within the list, such as the queue and the song playing from it.
    */
   onReorder: (tracks: TrackSummary[], from: number, to: number) => void;
+  /**
+   * False while the list is showing only some of its songs: a drag among the
+   * visible ones would land a song somewhere relative to ones that are hidden.
+   */
+  reorderable?: boolean;
+  /** With no connection, songs that are not on the phone are dimmed - they cannot play. */
+  offline?: boolean;
   ListHeaderComponent?: ReactElement;
   ListEmptyComponent?: ReactElement;
   contentContainerStyle?: object;
@@ -103,6 +110,8 @@ export function DraggableTrackList({
   contentContainerStyle,
   refreshing,
   onRefresh,
+  reorderable = true,
+  offline = false,
 }: DraggableTrackListProps) {
   const theme = useTheme();
   const listRef = useAnimatedRef<Animated.FlatList<TrackSummary>>();
@@ -293,11 +302,24 @@ export function DraggableTrackList({
           isCurrent={index === currentIndex}
           download={download}
           downloadProgress={fraction ?? 0}
+          reorderable={reorderable}
+          dimmed={offline && download !== 'saved'}
           theme={theme}
         />
       );
     },
-    [count, drag, onPlay, onShowActions, currentIndex, downloadedIds, downloadProgress, theme]
+    [
+      count,
+      drag,
+      onPlay,
+      onShowActions,
+      currentIndex,
+      downloadedIds,
+      downloadProgress,
+      reorderable,
+      offline,
+      theme,
+    ]
   );
 
   return (
@@ -364,6 +386,8 @@ interface RowProps {
   isCurrent: boolean;
   download: DownloadMark;
   downloadProgress: number;
+  reorderable: boolean;
+  dimmed: boolean;
   theme: ReturnType<typeof useTheme>;
 }
 
@@ -387,6 +411,8 @@ const Row = memo(function Row({
   isCurrent,
   download,
   downloadProgress,
+  reorderable,
+  dimmed,
   theme,
 }: RowProps) {
   const { fromIndex, carried } = drag;
@@ -394,6 +420,7 @@ const Row = memo(function Row({
   const gesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(reorderable)
         .activateAfterLongPress(HOLD_MS)
         .onStart((event) => {
           drag.fromIndex.set(index);
@@ -422,7 +449,7 @@ const Row = memo(function Row({
           drag.slot.set(-1);
           runOnJS(drag.setDragActive)(false);
         }),
-    [drag, index]
+    [drag, index, reorderable]
   );
 
   const style = useAnimatedStyle(() => {
@@ -454,7 +481,7 @@ const Row = memo(function Row({
       <Animated.View style={style}>
         <Pressable
           onPress={() => onPlay(index)}
-          style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+          style={({ pressed }) => [styles.row, dimmed && styles.dimmed, pressed && styles.pressed]}>
           <Image
             source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
             contentFit="cover"
@@ -514,12 +541,14 @@ const Row = memo(function Row({
               grip is the sign everyone already reads as "drag me"; it is not a
               button, because the hold works anywhere on the row and pressing
               only the handle would make the row harder to move, not easier. */}
-          <SymbolView
-            name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
-            size={18}
-            tintColor={theme.textSecondary}
-            fallback={<ThemedText themeColor="textSecondary">≡</ThemedText>}
-          />
+          {reorderable && (
+            <SymbolView
+              name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
+              size={18}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText themeColor="textSecondary">≡</ThemedText>}
+            />
+          )}
           {/* A menu rather than the remove button that used to sit here: this
               is next to the row you tap to play a song, and a mistaken tap
               should not be able to take the song away. */}
@@ -576,5 +605,8 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.6,
+  },
+  dimmed: {
+    opacity: 0.4,
   },
 });
