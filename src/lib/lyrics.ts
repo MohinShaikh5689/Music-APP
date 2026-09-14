@@ -578,12 +578,16 @@ const YOUTUBE_MUSIC_APP = { clientName: 'IOS_MUSIC', clientVersion: '7.27.0', hl
 const YOUTUBE_MUSIC_APP_UA =
   'com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)';
 
-async function askYouTubeMusicApp(path: 'next' | 'browse', body: Record<string, string>): Promise<any | null> {
+async function askYouTubeMusicApp(
+  path: 'next' | 'browse',
+  body: Record<string, string>,
+  locale: { hl: string; gl?: string } = { hl: 'en' }
+): Promise<any | null> {
   try {
     const response = await fetch(`${YOUTUBE_MUSIC_BASE}/${path}?prettyPrint=false`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': YOUTUBE_MUSIC_APP_UA },
-      body: JSON.stringify({ context: { client: YOUTUBE_MUSIC_APP }, ...body }),
+      body: JSON.stringify({ context: { client: { ...YOUTUBE_MUSIC_APP, ...locale } }, ...body }),
     });
     return response.ok ? await response.json() : null;
   } catch {
@@ -645,6 +649,72 @@ export async function fetchYouTubeMusicTimedLyrics(
   };
 }
 
+/**
+ * The track's title and artist as they are written at home.
+ *
+ * Asked in English, YouTube Music romanises a Japanese act for the listener -
+ * "Kenshi Yonezu", "Yuuri", "OFFICIAL HIGE DANDISM" - while KuGou and NetEase
+ * know them only as 米津玄師, 優里 and Official髭男dism, so every one of those
+ * searches found nothing. Asked in Japanese, it gives the real names back.
+ */
+export async function fetchYouTubeMusicNativeNames(
+  videoId: string
+): Promise<{ title: string; artist: string } | null> {
+  const next = await askYouTubeMusicApp('next', { videoId }, { hl: 'ja', gl: 'JP' });
+  const item = findDeep(
+    next,
+    (key, value) => key === 'playlistPanelVideoRenderer' && value?.videoId === videoId
+  );
+  const title = (item?.title?.runs ?? []).map((run: any) => run?.text ?? '').join('').trim();
+  // The byline runs on past the artist - "米津玄師 • Lemon • 2018" - so it is cut
+  // at the first separator.
+  const runs: any[] = item?.longBylineText?.runs ?? [];
+  const cut = runs.findIndex((run) => String(run?.text ?? '').trim() === '•');
+  const artist = (cut >= 0 ? runs.slice(0, cut) : runs)
+    .map((run) => run?.text ?? '')
+    .join('')
+    .trim();
+  return title && artist ? { title, artist } : null;
+}
+
+/** Kana, which only Japanese is written in. */
+const KANA = /[぀-ヿ]/;
+
+/** Whether lyrics are Japanese, and so worth a romanised reading. */
+export function isJapanese(text: string): boolean {
+  return KANA.test(text);
+}
+
+/**
+ * Timed lyrics with the gaps in their romaji filled from another source.
+ *
+ * KuGou's own reading is kept where it has one, since it is joined into words;
+ * NetEase's comes a syllable at a time, but beats no reading at all - and
+ * KuGou has none for some tracks. Lines are paired on their words, which both
+ * sources write the same, and the nearer in time wins where a chorus repeats.
+ */
+export function withRomajiFrom(lyrics: Lyrics, other: Lyrics | null): Lyrics {
+  const readings = other?.lines?.filter((line) => line.text && line.romaji);
+  if (!lyrics.lines || !readings?.length || other === lyrics) return lyrics;
+
+  const byText = new Map<string, SyncedLine[]>();
+  for (const line of readings) {
+    const key = normalise(line.text);
+    byText.set(key, [...(byText.get(key) ?? []), line]);
+  }
+  let paired = 0;
+  const lines = lyrics.lines.map((line) => {
+    const matches = line.text && !line.romaji ? byText.get(normalise(line.text)) : undefined;
+    if (!matches?.length) return line;
+    const nearest = matches.reduce((best, match) =>
+      Math.abs(match.timeSec - line.timeSec) < Math.abs(best.timeSec - line.timeSec) ? match : best
+    );
+    paired += 1;
+    return { ...line, romaji: nearest.romaji };
+  });
+  return paired ? { ...lyrics, lines } : lyrics;
+}
+
 const KUGOU_SEARCH = 'https://mobileservice.kugou.com/api/v3/search/song';
 const KUGOU_LYRICS_SEARCH = 'https://krcs.kugou.com/search';
 const KUGOU_DOWNLOAD = 'https://lyrics.kugou.com/download';
@@ -676,16 +746,101 @@ function decodeKrc(content: string): string | null {
   }
 }
 
-/** Parses KuGou's KRC into lines that carry their own word timings. */
+/**
+ * KRC's romaji, one reading per line of lyrics, from the base64 JSON in its
+ * [language:] tag. Entry type 0 is the reading; type 1 is a Chinese translation.
+ */
+function krcRomaji(krc: string): string[][] | null {
+  const tag = krc.match(/\[language:([^\]]+)\]/)?.[1];
+  if (!tag) return null;
+  try {
+    const json = strFromU8(Uint8Array.from(atob(tag), (char) => char.charCodeAt(0)));
+    const entry = JSON.parse(json)?.content?.find((item: any) => item?.type === 0);
+    if (!Array.isArray(entry?.lyricContent)) return null;
+    // One reading per timed token of the line, written a syllable at a time
+    // ("yu me "); closed up here, and joined into words by `romajiWords`.
+    return entry.lyricContent.map((tokens: unknown) =>
+      // The apostrophe KuGou sometimes leaves before a doubled consonant ("na'tte") goes too.
+      Array.isArray(tokens) ? tokens.map((token) => String(token).replace(/[\s']+/g, '')) : []
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Particles, which are read as words of their own. Only the ones seldom found
+ * inside a word: と, も and よ are particles too, but splitting on them broke
+ * こと into "ko to" and ように into "yo u ni".
+ */
+const PARTICLES = new Set(['は', 'が', 'を', 'に', 'の', 'で', 'へ']);
+const HIRAGANA_ONLY = /^[぀-ゟー]+$/;
+
+/**
+ * A line's romaji in words - "imada ni anata no koto wo yume ni miru" - where
+ * every source writes it a syllable at a time: "i ma da ni a na ta no ko to".
+ *
+ * KuGou gives a reading per character, so the characters say where words
+ * fall. A particle stands on its own; kana run on after a kanji, as its
+ * ending does; and a kanji or katakana after kana begins a new word. KuGou
+ * already writes a small っ into the reading beside it ("kki", "ccha").
+ * Japanese has no spaces to go by, so this is a rule of thumb - "ながら" comes
+ * out "na ga ra" - but it reads as words.
+ */
+function romajiWords(sources: string[], readings: string[]): string {
+  const words: string[] = [];
+  let previous: 'particle' | 'kana' | 'other' | 'latin' | 'space' | null = null;
+  sources.forEach((raw, at) => {
+    const source = raw.trim();
+    if (!source) {
+      previous = 'space';
+      return;
+    }
+    // A token read as part of its neighbour - small っ, a long ー - is listed
+    // with no reading of its own.
+    const reading = readings[at] ?? '';
+    if (!reading) return;
+
+    const kind = !UNSPACED_SCRIPT.test(source)
+      ? 'latin'
+      : PARTICLES.has(source)
+        ? 'particle'
+        : HIRAGANA_ONLY.test(source)
+          ? 'kana'
+          : 'other';
+    const startsWord =
+      !words.length ||
+      kind === 'particle' ||
+      kind === 'latin' ||
+      previous === 'particle' ||
+      previous === 'latin' ||
+      previous === 'space' ||
+      (kind === 'other' && previous === 'kana');
+    if (startsWord) words.push(reading);
+    else words[words.length - 1] += reading;
+    previous = kind;
+  });
+  return words.join(' ');
+}
+
+/** Parses KuGou's KRC into lines that carry their own word timings, and romaji where it has it. */
 export function parseKrc(krc: string): SyncedLine[] {
+  const readings = krcRomaji(krc);
   const lines: SyncedLine[] = [];
+  // Readings are listed one per timed line, in the file's order.
+  let row = -1;
   for (const raw of krc.split(/\r?\n/)) {
     const line = raw.match(KRC_LINE);
     if (!line) continue;
+    row += 1;
     const startMs = Number(line[1]);
     const words: SyncedWord[] = [];
+    // Every token as written, spaces included, since that is what the readings
+    // are listed against.
+    const tokens: string[] = [];
     for (const word of line[3].matchAll(KRC_WORD)) {
       const text = word[3];
+      tokens.push(text);
       if (!text) continue;
       // KuGou times the spaces between words as words of their own. Folded into
       // the word before, the line keeps its spacing without lighting up a gap.
@@ -696,13 +851,22 @@ export function parseKrc(krc: string): SyncedLine[] {
       }
       words.push({ startSec: (startMs + Number(word[1])) / 1000, text });
     }
+    const text = words.map((word) => word.text).join('').trim();
+    const romaji = readings?.[row]?.length ? romajiWords(tokens, readings[row]) : undefined;
     lines.push({
       timeSec: startMs / 1000,
-      text: words.map((word) => word.text).join('').trim(),
+      text,
       ...(words.length ? { words } : {}),
+      // Not on a line already in Latin letters, where it would only repeat it.
+      ...(romaji && UNSPACED_SCRIPT.test(text) ? { romaji } : {}),
     });
   }
-  return lines.sort((a, b) => a.timeSec - b.timeSec);
+  lines.sort((a, b) => a.timeSec - b.timeSec);
+  // Only Japanese is given a reading here: on a Chinese track it would be
+  // pinyin, under a button that says Romaji.
+  return lines.some((line) => isJapanese(line.text))
+    ? lines
+    : lines.map((line) => (line.romaji ? { ...line, romaji: undefined } : line));
 }
 
 function kugouCandidate(song: any): Candidate {

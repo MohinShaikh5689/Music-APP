@@ -53,6 +53,7 @@ import { useAuth } from '@/lib/auth';
 import { getLikedSnapshot, subscribeToLikes, toggleLike } from '@/lib/likes';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
 import { shareTrack } from '@/lib/share';
+import { translateLyrics, type LyricsTranslation } from '@/lib/translate';
 import { playbackErrorText } from '@/lib/friendly-error';
 import { useDownloads } from '@/hooks/use-downloads';
 import { countIsrcCandidates, tryNextIsrcCandidate } from '@/lib/isrc';
@@ -194,6 +195,13 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   // of them is being removed.
   const [queueRow, setQueueRow] = useState<{ track: TrackSummary; index: number } | null>(null);
   const [showRomaji, setShowRomaji] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(false);
+  // Keyed by video id, like the lyrics, so one song's translation can never be
+  // shown under another's words.
+  const [translationFor, setTranslationFor] = useState<{
+    videoId: string;
+    result: LyricsTranslation | null;
+  } | null>(null);
   // The player's own track carries only what the lock screen needs; the queue
   // holds the full record, which is what a playlist row is made of.
   const queuedTrack = queue.tracks[queue.index] ?? null;
@@ -271,10 +279,42 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   }, [visible, videoId, title, artist, album, trackDuration]);
 
   const syncedLines = lyrics?.lines;
-  // Only NetEase carries a romanised reading, and only for tracks written in a
-  // script that needs one, so the toggle appears with it rather than sitting
-  // there dead on an English track.
+  // Readings are only attached to Japanese lyrics, so the toggle appears with
+  // them rather than sitting there dead on an English track.
   const hasRomaji = !!syncedLines?.some((line) => line.romaji);
+
+  // Asked for once the toggle is on, and again for each song after while it
+  // stays on, so a Japanese playlist reads in English all the way through.
+  useEffect(() => {
+    if (!showTranslation || !videoId || !syncedLines?.length) return;
+    if (translationFor?.videoId === videoId) return;
+    let cancelled = false;
+    translateLyrics(
+      videoId,
+      syncedLines.map((line) => line.text)
+    ).then((result) => {
+      if (!cancelled) setTranslationFor({ videoId, result });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTranslation, videoId, syncedLines, translationFor]);
+
+  const translation = translationFor?.videoId === videoId ? translationFor : null;
+  const translating = showTranslation && !!syncedLines?.length && !translation;
+  const translationFailed = showTranslation && !!translation && !translation.result;
+  // Nothing to offer on a song already in English.
+  const alreadyEnglish = translation?.result?.language === 'en';
+  const translatedLines =
+    showTranslation && !alreadyEnglish ? translation?.result?.lines : undefined;
+  const onTranslationPress = () => {
+    if (translationFailed) {
+      // Cleared so the effect asks again.
+      setTranslationFor(null);
+      return;
+    }
+    setShowTranslation((shown) => !shown);
+  };
   const activeLine = syncedLines ? activeLineIndex(syncedLines, position) : -1;
   const showLyrics = mode === 'lyrics' && !!lyrics;
   const showQueue = mode === 'queue';
@@ -724,6 +764,39 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                           </ThemedText>
                         </Pressable>
                       )}
+                      {syncedLines?.length && !alreadyEnglish ? (
+                        <Pressable
+                          onPress={onTranslationPress}
+                          hitSlop={8}
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: showTranslation, busy: translating }}
+                          accessibilityLabel="Show English translation"
+                          style={({ pressed }) => [
+                            styles.romajiToggle,
+                            {
+                              backgroundColor:
+                                showTranslation && !translationFailed
+                                  ? theme.accent
+                                  : theme.backgroundSelected,
+                            },
+                            pressed && styles.pressed,
+                          ]}>
+                          <ThemedText
+                            type="small"
+                            style={{
+                              color:
+                                showTranslation && !translationFailed
+                                  ? theme.background
+                                  : theme.textSecondary,
+                            }}>
+                            {translating
+                              ? 'Translating…'
+                              : translationFailed
+                                ? 'Translate again'
+                                : 'English'}
+                          </ThemedText>
+                        </Pressable>
+                      ) : null}
                       </View>
                       <ScrollView
                         ref={lyricsScrollRef}
@@ -772,6 +845,13 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                                   {line.romaji}
                                 </ThemedText>
                               ) : null}
+                              {translatedLines?.[index] ? (
+                                <ThemedText
+                                  themeColor="textSecondary"
+                                  style={[styles.lyricsRomaji, styles.lyricsTranslation]}>
+                                  {translatedLines[index]}
+                                </ThemedText>
+                              ) : null}
                             </Pressable>
                           ))
                         ) : (
@@ -781,6 +861,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                           <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
                             {lyrics.source}
                             {syncedLines ? '' : ' · not time-synced'}
+                            {translatedLines ? ' · English by Google Translate' : ''}
                           </ThemedText>
                         ) : null}
                       </ScrollView>
@@ -1194,6 +1275,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     artworkUrl: artworkSource,
                     durationSec: duration || trackDuration,
                     showRomaji,
+                    translations: translatedLines,
                   }
                 : null
             }
@@ -1362,6 +1444,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '500',
+  },
+  // Set apart from a reading by its slant, for when both are showing.
+  lyricsTranslation: {
+    fontStyle: 'italic',
   },
   lyricsLineActive: {
     opacity: 1,

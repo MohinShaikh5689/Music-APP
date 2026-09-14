@@ -2,7 +2,10 @@ import {
   fetchKugouLyrics,
   fetchLrclibLyrics,
   fetchNeteaseLyrics,
+  fetchYouTubeMusicNativeNames,
   fetchYouTubeMusicTimedLyrics,
+  isJapanese,
+  withRomajiFrom,
   type Lyrics,
   type LyricsQuery,
 } from '../lyrics';
@@ -500,39 +503,65 @@ export async function fetchLyrics(
   return found;
 }
 
-/** Kana: lyrics in Japanese, where NetEase's romanised reading is worth having. */
-const KANA = /[぀-ヿ]/;
+/** The share of a track's sung lines that carry a romanised reading. */
+function romajiCoverage(lyrics: Lyrics | null): number {
+  const sung = lyrics?.lines?.filter((line) => line.text) ?? [];
+  return sung.length ? sung.filter((line) => line.romaji).length / sung.length : 0;
+}
 
 async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
-  // Asked together, since both are usually worth having. KuGou's word timings
-  // win when it has them; YouTube Music's line timings come next, and they
-  // belong to this exact video, so they cannot be someone else's song.
-  const [youtube, kugou] = await Promise.all([
+  // Asked together, since all three are usually worth having. KuGou's word
+  // timings win when it has them; YouTube Music's line timings come next, and
+  // they belong to this exact video, so they cannot be someone else's song.
+  const [youtube, native, kugouByName] = await Promise.all([
     fetchYouTubeMusicTimedLyrics(query.videoId, query.durationSeconds),
+    fetchYouTubeMusicNativeNames(query.videoId),
     fetchKugouLyrics(query),
   ]);
+
+  // The names as the act writes them, tried wherever the ones we were given
+  // find nothing - which is every Japanese act YouTube Music romanises.
+  const nativeQuery =
+    native && (native.title !== query.title || native.artist !== query.artist)
+      ? { ...query, ...native }
+      : null;
+  const byEitherName = async (lookUp: (q: LyricsQuery) => Promise<Lyrics | null>) => {
+    const found = await lookUp(query);
+    if (found?.lines || !nativeQuery) return found;
+    return (await lookUp(nativeQuery)) ?? found;
+  };
+
+  const kugou =
+    kugouByName?.lines || !nativeQuery
+      ? kugouByName
+      : ((await fetchKugouLyrics(nativeQuery)) ?? kugouByName);
   const synced =
     (kugou?.lines?.some((line) => line.words?.length) ? kugou : null) ??
     (youtube?.lines ? youtube : null) ??
     (kugou?.lines ? kugou : null);
   if (synced) {
-    if (!KANA.test(synced.text)) return synced;
-    // Only NetEase carries a romanised reading, and for Japanese that is worth
-    // more than word timings to anyone who cannot read kana.
-    const netease = await fetchNeteaseLyrics(query);
-    return netease?.lines?.some((line) => line.romaji) ? netease : synced;
+    if (!isJapanese(synced.text)) return synced;
+    // NetEase fills in the lines these have no reading for. Where it would
+    // cover far more of the song - KuGou has no reading for some tracks, and
+    // YouTube Music never has one - NetEase's own lyrics are taken whole, as a
+    // reading is worth more than word timings to anyone who cannot read kana.
+    const netease = await byEitherName(fetchNeteaseLyrics);
+    const merged = withRomajiFrom(synced, netease);
+    return netease?.lines && romajiCoverage(netease) > romajiCoverage(merged) + 0.25
+      ? netease
+      : merged;
   }
 
   // LRCLIB next: it matches on album and duration, which is a firmer guard
   // against landing on a cover or a remix than a search result is.
-  const lrclib = await fetchLrclibLyrics(query);
+  const lrclib = await byEitherName(fetchLrclibLyrics);
   if (lrclib?.lines) return lrclib;
 
   // Reached both when LRCLIB knows nothing and when it has the words but no
   // timings, because timings are the difference between lyrics you can follow
   // and a wall of text. Measured on ten tracks LRCLIB had nine of them synced
   // and one plain, and NetEase had that one synced.
-  const netease = await fetchNeteaseLyrics(query);
+  const netease = await byEitherName(fetchNeteaseLyrics);
   if (netease?.lines) return netease;
   if (lrclib) return lrclib;
   if (netease) return netease;

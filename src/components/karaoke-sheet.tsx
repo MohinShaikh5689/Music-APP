@@ -26,6 +26,8 @@ export interface KaraokeRequest {
   /** The track's real length, which bounds how long its last line can run. */
   durationSec?: number;
   showRomaji: boolean;
+  /** An English line for each line of `lines`, when a translation is showing. */
+  translations?: string[];
 }
 
 interface KaraokeSheetProps {
@@ -174,6 +176,11 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
                   {line.romaji}
                 </Text>
               ) : null}
+              {request.translations?.[index] ? (
+                <Text style={[styles.romaji, index === active && styles.romajiActive, styles.translation]}>
+                  {request.translations[index]}
+                </Text>
+              ) : null}
             </Pressable>
           ))}
         </ScrollView>
@@ -304,6 +311,9 @@ const styles = StyleSheet.create({
   },
   romajiActive: {
     color: '#FFFFFFCC',
+  },
+  translation: {
+    fontStyle: 'italic',
   },
   pressed: {
     opacity: 0.6,
