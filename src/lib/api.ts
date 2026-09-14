@@ -78,6 +78,11 @@ export async function searchArtists(query: string): Promise<ArtistSummary[]> {
   return data.artists;
 }
 
+/** The backend has no suggestions endpoint, so web search offers none. */
+export async function getSearchSuggestions(_query: string): Promise<string[]> {
+  return [];
+}
+
 export async function getArtist(artistId: string): Promise<ArtistDetail> {
   const res = await fetch(`${API_BASE_URL}/artist/${encodeURIComponent(artistId)}`);
   if (!res.ok) throw new Error(`Artist lookup failed with status ${res.status}`);

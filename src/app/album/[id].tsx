@@ -2,17 +2,20 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ColorTint } from '@/components/color-tint';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonTrackRows } from '@/components/skeleton';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
@@ -47,6 +50,8 @@ export default function AlbumPage() {
   const albumId = params.id;
   const [loaded, setLoaded] = useState<{ id: string; tracks: TrackSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped by Retry, which is what the fetch below hangs off. */
+  const [reloadToken, setReloadToken] = useState(0);
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
   // Kept apart from actionsFor: the menu closes as the picker opens, so one
   // piece of state cannot hold both.
@@ -70,12 +75,19 @@ export default function AlbumPage() {
       .catch((err) => {
         if (cancelled) return;
         setLoaded({ id: albumId, tracks: [] });
-        setError(err instanceof Error ? err.message : 'Could not open that album');
+        setError(friendlyError(err, 'Could not open that album'));
       });
     return () => {
       cancelled = true;
     };
-  }, [albumId, params.subtitle, params.thumbnailUrl]);
+  }, [albumId, params.subtitle, params.thumbnailUrl, reloadToken]);
+
+  // Back to the loading state first, so the retry is visibly happening.
+  const retry = useCallback(() => {
+    setError(null);
+    setLoaded(null);
+    setReloadToken((token) => token + 1);
+  }, []);
 
   // Colours the page from the cover, the way the playlist and artist pages do.
   useEffect(() => {
@@ -97,7 +109,7 @@ export default function AlbumPage() {
     const art = artworkUrl(list[index].thumbnailUrl, FULL_ART_PX);
     if (art) Image.prefetch(art).catch(() => {});
     playTrack(list[index], { queue: list, index }).catch((err) =>
-      setError(err instanceof Error ? err.message : 'Playback failed')
+      setError(friendlyError(err, 'Playback failed'))
     );
   }, []);
 
@@ -179,13 +191,9 @@ export default function AlbumPage() {
           {tracks === null ? 'Loading' : tracks.length === 1 ? '1 song' : `${tracks.length} songs`}
         </ThemedText>
 
-        {error ? (
-          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-            <ThemedText type="small" style={{ color: theme.danger }}>
-              {error}
-            </ThemedText>
-          </View>
-        ) : null}
+        {/* Retry only for an album that failed to load; with its songs on
+            screen, an error is about playing one of them. */}
+        <ErrorBanner message={error} onRetry={tracks && !tracks.length ? retry : undefined} />
 
         <View style={styles.buttons}>
           <Pressable
@@ -245,12 +253,13 @@ export default function AlbumPage() {
         </View>
 
         {tracks === null ? (
-          <ActivityIndicator color={theme.text} style={styles.loader} />
+          <SkeletonTrackRows art={24} />
         ) : (
           tracks.map((track, index) => (
             <Pressable
               key={`${track.videoId}-${index}`}
               onPress={() => playFrom(tracks, index)}
+              onLongPress={() => setActionsFor(track)}
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
               {/* Numbered rather than covered: every song here shares one
                   cover, so a column of the same thumbnail says nothing. */}

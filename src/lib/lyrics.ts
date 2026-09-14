@@ -2,11 +2,27 @@
 // read but never highlighted against playback. LRCLIB is a free, open lyrics
 // database that serves LRC-format synced lyrics with no key or auth, and it is
 // called straight from the device like everything else here.
+/** One word of a line, with the moment it is sung. */
+export interface SyncedWord {
+  startSec: number;
+  text: string;
+}
+
 export interface SyncedLine {
   timeSec: number;
   text: string;
   /** Romanised reading of `text`, where the source carries one. */
   romaji?: string;
+  /**
+   * The line's words with their own timings, where the source has them. Most
+   * sources time lines only; see `timedWords` for how those are handled.
+   */
+  words?: SyncedWord[];
+}
+
+/** A word with the moment it ends as well, for drawing how much of it is sung. */
+export interface TimedWord extends SyncedWord {
+  endSec: number;
 }
 
 export interface Lyrics {
@@ -36,6 +52,87 @@ const HEADERS = { 'User-Agent': 'Tactus (https://github.com/mohin-shaikh-5689/Mu
 const NETEASE_HEADERS = { ...HEADERS, Referer: 'https://music.163.com/' };
 
 const TIME_TAG = /\[(\d+):(\d+(?:[.:]\d+)?)\]/g;
+/** Enhanced LRC's per-word stamp, written inline before each word: "<00:12.34>word". */
+const WORD_TAG = /<(\d+):(\d+(?:[.:]\d+)?)>/g;
+
+function tagSeconds(minutes: string, seconds: string): number {
+  return Number(minutes) * 60 + Number(seconds.replace(':', '.'));
+}
+
+/** The words of an enhanced LRC line, or undefined for a line timed as a whole. */
+function parseWordTags(body: string): SyncedWord[] | undefined {
+  const stamps = [...body.matchAll(WORD_TAG)];
+  if (!stamps.length) return undefined;
+  const words: SyncedWord[] = [];
+  stamps.forEach((stamp, at) => {
+    const from = (stamp.index ?? 0) + stamp[0].length;
+    const to = stamps[at + 1]?.index ?? body.length;
+    const text = body.slice(from, to);
+    if (text.trim()) words.push({ startSec: tagSeconds(stamp[1], stamp[2]), text });
+  });
+  return words.length ? words : undefined;
+}
+
+/** The longest a line is taken to last when estimating its words. */
+const MAX_ESTIMATED_LINE_SEC = 10;
+/**
+ * How much of the gap to the next line is spent singing this one. A line
+ * rarely runs right up to the next: there is a breath, or a bar of music.
+ */
+const SUNG_SHARE = 0.85;
+
+/**
+ * A line cut into the pieces that light up one at a time: words where the
+ * text has spaces, and single characters where it has none, as Japanese and
+ * Chinese do - where a character is the closest thing to a word there is.
+ */
+function splitWords(text: string): string[] {
+  if (/\s/.test(text.trim())) return text.match(/\S+\s*/g) ?? [text];
+  // No spaces is only a sign of a script written without them. A single
+  // English word has none either, and lit up a letter at a time.
+  if (UNSPACED_SCRIPT.test(text)) return Array.from(text);
+  return [text];
+}
+
+/** Kana, CJK ideographs and Hangul: the scripts that run words together. */
+const UNSPACED_SCRIPT = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
+
+/**
+ * Every word of one line with when it starts and ends.
+ *
+ * The source's own word timings are used where it has them. Everywhere else -
+ * which is most songs, since most lyrics are timed a line at a time - the
+ * line's time is shared out across its words by how long each one is. That is
+ * an estimate, and it drifts on a line sung unevenly, but the line itself
+ * still starts exactly on time, so the highlight is never more than a line
+ * out of step with the voice.
+ */
+export function timedWords(lines: SyncedLine[], index: number, durationSec?: number): TimedWord[] {
+  const line = lines[index];
+  if (!line) return [];
+  const nextStart = lines[index + 1]?.timeSec ?? durationSec ?? line.timeSec + MAX_ESTIMATED_LINE_SEC;
+  const lineEnd = Math.min(nextStart, line.timeSec + MAX_ESTIMATED_LINE_SEC);
+
+  if (line.words?.length) {
+    const words = line.words;
+    return words.map((word, at) => ({
+      ...word,
+      endSec: words[at + 1]?.startSec ?? Math.max(word.startSec + 0.3, lineEnd * SUNG_SHARE + word.startSec * (1 - SUNG_SHARE)),
+    }));
+  }
+
+  const pieces = splitWords(line.text);
+  const weights = pieces.map((piece) => Math.max(1, piece.trim().length));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const span = Math.max(0.5, lineEnd - line.timeSec) * SUNG_SHARE;
+  let cursor = line.timeSec;
+  return pieces.map((text, at) => {
+    const length = (weights[at] / total) * span;
+    const word = { text, startSec: cursor, endSec: cursor + length };
+    cursor += length;
+    return word;
+  });
+}
 
 /**
  * The furniture YouTube titles carry that no lyrics database knows about:
@@ -184,11 +281,23 @@ export function parseLrc(lrc: string): SyncedLine[] {
   for (const raw of lrc.split('\n')) {
     const tags = [...raw.matchAll(TIME_TAG)];
     if (!tags.length) continue;
-    const text = raw.replace(TIME_TAG, '').trim();
+    const body = raw.replace(TIME_TAG, '');
+    // Stripped from the text either way: left in, enhanced LRC's word stamps
+    // showed up in the lyrics as "<00:12.34>".
+    const text = body.replace(WORD_TAG, '').trim();
+    const words = parseWordTags(body);
+    const firstTime = tagSeconds(tags[0][1], tags[0][2]);
     for (const tag of tags) {
+      const timeSec = tagSeconds(tag[1], tag[2]);
+      // A repeated chorus carries one set of word stamps for its first time
+      // through; every later repeat is the same words, moved along.
+      const shift = timeSec - firstTime;
       lines.push({
-        timeSec: Number(tag[1]) * 60 + Number(tag[2].replace(':', '.')),
+        timeSec,
         text,
+        ...(words
+          ? { words: words.map((word) => ({ ...word, startSec: word.startSec + shift })) }
+          : {}),
       });
     }
   }

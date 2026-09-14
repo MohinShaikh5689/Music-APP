@@ -15,10 +15,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonShelves } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
 import { listFavouriteArtists } from '@/lib/favourites';
@@ -108,7 +111,7 @@ export default function HomeScreen() {
       const failed = results.find((result) => result.status === 'rejected');
       if (failed?.status === 'rejected') {
         setShelves((current) => current ?? []);
-        setError(failed.reason instanceof Error ? failed.reason.message : 'Could not load home');
+        setError(friendlyError(failed.reason, 'Could not load home'));
       } else {
         setError(null);
       }
@@ -204,7 +207,7 @@ export default function HomeScreen() {
       if (art) Image.prefetch(art).catch(() => {});
       await playTrack(tracks[index], { queue: tracks, index });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not play that');
+      setError(friendlyError(err, 'Could not play that'));
     } finally {
       setOpeningId(null);
     }
@@ -237,7 +240,7 @@ export default function HomeScreen() {
         if (!tracks.length) throw new Error('Nothing to play here');
         await play(tracks, 0, item.id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not open that');
+        setError(friendlyError(err, 'Could not open that'));
         setOpeningId(null);
       }
     },
@@ -311,13 +314,7 @@ export default function HomeScreen() {
 
       <OfflineBanner />
 
-      {error ? (
-        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-          <ThemedText type="small" style={{ color: theme.danger }}>
-            {error}
-          </ThemedText>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} onRetry={refresh} />
 
       {/* With no artists picked this page would be the same for everyone
           and say nothing about why. Signing out is no longer a case to
@@ -470,7 +467,7 @@ export default function HomeScreen() {
           contentContainerStyle={{ paddingBottom: listBottomPadding }}
           ListHeaderComponent={header}
           ListFooterComponent={
-            shelves === null ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null
+            shelves === null ? <SkeletonShelves card={CARD} /> : null
           }
           // No getItemLayout: a shelf's height varies with how its titles wrap.
           // A few either side of the viewport is enough that one is always

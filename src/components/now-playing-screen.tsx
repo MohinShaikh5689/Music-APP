@@ -34,6 +34,8 @@ import {
 import { ArtworkBackdrop } from '@/components/artwork-backdrop';
 import { DraggableTrackList } from '@/components/draggable-track-list';
 import { LyricCardSheet, type LyricCardRequest } from '@/components/lyric-card-sheet';
+import { KaraokeSheet } from '@/components/karaoke-sheet';
+import { SongCardSheet } from '@/components/song-card-sheet';
 import { Slider } from '@/components/slider';
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ThemedText } from '@/components/themed-text';
@@ -51,6 +53,7 @@ import { useAuth } from '@/lib/auth';
 import { getLikedSnapshot, subscribeToLikes, toggleLike } from '@/lib/likes';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
 import { shareTrack } from '@/lib/share';
+import { playbackErrorText } from '@/lib/friendly-error';
 import { useDownloads } from '@/hooks/use-downloads';
 import { countIsrcCandidates, tryNextIsrcCandidate } from '@/lib/isrc';
 import {
@@ -171,6 +174,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const downloads = useDownloads();
   /** The line someone held down, waiting to be turned into a picture. */
   const [lyricCard, setLyricCard] = useState<LyricCardRequest | null>(null);
+  const [karaokeOpen, setKaraokeOpen] = useState(false);
+  const [songCardOpen, setSongCardOpen] = useState(false);
   // Rebuilt only when what is on disk changes, not on every progress tick.
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
@@ -217,7 +222,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
 
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
-  const errorMessage = playbackState.state === State.Error ? playbackState.error.message : null;
+  // The player's own message is a fixed native string; it stays in the log.
+  const errorMessage = playbackState.state === State.Error ? playbackErrorText() : null;
 
   // Falling back to the queued record throughout: after a restart the queue is
   // restored from the last session but nothing is loaded into the player yet,
@@ -473,6 +479,34 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
         setSleepOpen(true);
       },
     },
+    // Only with timed lyrics: karaoke is the words arriving with the voice,
+    // and a song with only plain text has nothing to arrive on time.
+    ...(syncedLines?.length
+      ? [
+          {
+            key: 'karaoke',
+            label: 'Karaoke',
+            icon: { ios: 'music.mic', android: 'mic', web: 'mic' },
+            onPress: () => {
+              setMenuOpen(false);
+              setKaraokeOpen(true);
+            },
+          } as TrackAction,
+        ]
+      : []),
+    ...(queuedTrack
+      ? [
+          {
+            key: 'song-card',
+            label: 'Share as a card',
+            icon: { ios: 'photo.on.rectangle', android: 'image', web: 'image' },
+            onPress: () => {
+              setMenuOpen(false);
+              setSongCardOpen(true);
+            },
+          } as TrackAction,
+        ]
+      : []),
     // Reported rather than offered: the system plays these, and the only thing
     // anyone can do about it is the Accessibility setting this opens. Absent
     // entirely below iOS 18, where there is nothing to say.
@@ -650,6 +684,23 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       style={styles.panel}
                       entering={FadeIn.duration(240)}
                       exiting={FadeOut.duration(160)}>
+                      <View style={syncedLines?.length || hasRomaji ? styles.panelPills : undefined}>
+                      {syncedLines?.length ? (
+                        <Pressable
+                          onPress={() => setKaraokeOpen(true)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Open karaoke"
+                          style={({ pressed }) => [
+                            styles.romajiToggle,
+                            { backgroundColor: theme.backgroundSelected },
+                            pressed && styles.pressed,
+                          ]}>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            Karaoke
+                          </ThemedText>
+                        </Pressable>
+                      ) : null}
                       {hasRomaji && (
                         <Pressable
                           onPress={() => setShowRomaji((shown) => !shown)}
@@ -673,6 +724,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                           </ThemedText>
                         </Pressable>
                       )}
+                      </View>
                       <ScrollView
                         ref={lyricsScrollRef}
                         contentContainerStyle={styles.panelContent}
@@ -1132,6 +1184,36 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
 
           <LyricCardSheet request={lyricCard} onClose={() => setLyricCard(null)} />
 
+          <KaraokeSheet
+            request={
+              karaokeOpen && syncedLines?.length
+                ? {
+                    lines: syncedLines,
+                    title: title ?? '',
+                    artist: artist ?? '',
+                    artworkUrl: artworkSource,
+                    durationSec: duration || trackDuration,
+                    showRomaji,
+                  }
+                : null
+            }
+            onClose={() => setKaraokeOpen(false)}
+          />
+
+          <SongCardSheet
+            request={
+              songCardOpen && queuedTrack
+                ? {
+                    videoId: queuedTrack.videoId,
+                    title: title ?? queuedTrack.title,
+                    artist: artist ?? queuedTrack.artist,
+                    artworkUrl: artworkSource,
+                  }
+                : null
+            }
+            onClose={() => setSongCardOpen(false)}
+          />
+
           {/* The same panel the song rows use, so a menu is a menu wherever it
               is opened from. What is in it differs: these apply to playback
               rather than to a row in a list. */}
@@ -1254,12 +1336,17 @@ const styles = StyleSheet.create({
     // pushing the arrow off the screen.
     flexShrink: 1,
   },
+  // The small pills above the lyrics - karaoke and romaji - side by side.
+  panelPills: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginTop: Spacing.three,
+  },
   romajiToggle: {
     alignSelf: 'flex-start',
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one,
     borderRadius: 999,
-    marginTop: Spacing.three,
   },
   // Spacing sits on the row rather than the text so a line and its reading
   // stay together as one block, and dim together.

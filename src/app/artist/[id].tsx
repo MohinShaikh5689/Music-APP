@@ -3,7 +3,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   ScrollView,
@@ -17,6 +16,8 @@ import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ArtistInfoSheet } from '@/components/artist-info-sheet';
 import { ArtworkHeader } from '@/components/artwork-header';
 import { ColorTint } from '@/components/color-tint';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonTrackRows } from '@/components/skeleton';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
@@ -24,6 +25,7 @@ import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import {
   artworkUrl,
   uncroppedArtworkUrl,
@@ -103,6 +105,8 @@ export default function ArtistPage() {
   // height of the whole scrollable content rather than a fixed distance.
   const [contentHeight, setContentHeight] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped by Retry, which is what the artist fetch below hangs off. */
+  const [reloadToken, setReloadToken] = useState(0);
   const listBottomPadding = useListBottomPadding(false);
 
   // Folding a long list back up moves everything below the finger; scrolling by
@@ -127,12 +131,17 @@ export default function ArtistPage() {
         if (!cancelled) setDetailFor({ id: artistId, detail: result });
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load artist');
+        if (!cancelled) setError(friendlyError(err, 'Could not load artist'));
       });
     return () => {
       cancelled = true;
     };
-  }, [artistId]);
+  }, [artistId, reloadToken]);
+
+  const retry = useCallback(() => {
+    setError(null);
+    setReloadToken((token) => token + 1);
+  }, []);
 
   const artistName = detail?.name || params.name || '';
 
@@ -160,7 +169,7 @@ export default function ArtistPage() {
     const fullArt = artworkUrl(track.thumbnailUrl, FULL_ART_PX);
     if (fullArt) Image.prefetch(fullArt).catch(() => {});
     playTrack(track, { queue: list, index }).catch((err) =>
-      setError(err instanceof Error ? err.message : 'Playback failed')
+      setError(friendlyError(err, 'Playback failed'))
     );
   }, []);
 
@@ -352,13 +361,7 @@ export default function ArtistPage() {
         </Pressable>
       </View>
 
-      {error ? (
-        <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-          <ThemedText type="small" style={{ color: theme.danger }}>
-            {error}
-          </ThemedText>
-        </View>
-      ) : null}
+      <ErrorBanner message={error} />
     </>
   ) : null;
 
@@ -398,7 +401,7 @@ export default function ArtistPage() {
             ListHeaderComponent={albumHeader ?? undefined}
             ListEmptyComponent={
               albumLoading ? (
-                <ActivityIndicator color={theme.text} style={styles.loader} />
+                <SkeletonTrackRows art={0} />
               ) : (
                 <ThemedText themeColor="textSecondary" style={styles.empty}>
                   No songs available
@@ -408,6 +411,7 @@ export default function ArtistPage() {
             renderItem={({ item, index }) => (
               <Pressable
                 onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
+                onLongPress={() => setActionsFor(item)}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                 <ThemedText
                   type="small"
@@ -544,15 +548,12 @@ export default function ArtistPage() {
             </Pressable>
           </View>
 
-          {error ? (
-            <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-              <ThemedText type="small" style={{ color: theme.danger }}>
-                {error}
-              </ThemedText>
-            </View>
-          ) : null}
+          {/* Retry only while there is no artist to show: once the page has
+              loaded, an error here is about a song, and reloading the whole
+              artist would not fix it. */}
+          <ErrorBanner message={error} onRetry={detail ? undefined : retry} />
 
-          {loading ? <ActivityIndicator color={theme.text} style={styles.loader} /> : null}
+          {loading ? <SkeletonTrackRows count={5} art={52} /> : null}
 
           {latest ? (
             <GlassSurface style={styles.latestCard}>
@@ -609,6 +610,7 @@ export default function ArtistPage() {
                         exiting={index < PREVIEW_ROWS ? undefined : FadeOut.duration(FOLD_MS)}>
                         <Pressable
                           onPress={() => onSelectTrack(item, index, topSongs)}
+                          onLongPress={() => setActionsFor(item)}
                           style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                           <Image
                             source={{

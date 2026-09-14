@@ -16,6 +16,7 @@ import { ThemedText } from '@/components/themed-text';
 import { GlassSurface } from '@/components/glass-surface';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
 import { addFavouriteArtist, removeFavouriteArtist } from '@/lib/favourites';
@@ -52,7 +53,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
     try {
       setResults(await searchArtists(trimmed));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Search failed');
+      setError(friendlyError(err, 'Search failed'));
     } finally {
       setSearching(false);
     }
@@ -70,7 +71,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
         else await addFavouriteArtist(artist, userId);
       } catch (err) {
         onChange(chosen);
-        setError(err instanceof Error ? err.message : 'Could not save that');
+        setError(friendlyError(err, 'Could not save that'));
       }
     },
     [chosen, onChange, userId]

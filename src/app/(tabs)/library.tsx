@@ -26,7 +26,10 @@ import { useAuth } from '@/lib/auth';
 import { useDownloads } from '@/hooks/use-downloads';
 import { playlistDownloadState } from '@/lib/downloads';
 import { useTheme } from '@/hooks/use-theme';
+import { friendlyError } from '@/lib/friendly-error';
 import { createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
+import { ErrorBanner } from '@/components/error-banner';
+import { SkeletonTrackRows } from '@/components/skeleton';
 
 export default function LibraryScreen() {
   const theme = useTheme();
@@ -58,7 +61,7 @@ export default function LibraryScreen() {
         setError(null);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load playlists');
+        if (!cancelled) setError(friendlyError(err, 'Could not load playlists'));
       })
       .finally(() => {
         if (!cancelled) setRefreshing(false);
@@ -84,7 +87,7 @@ export default function LibraryScreen() {
       setNaming(false);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the playlist');
+      setError(friendlyError(err, 'Could not create the playlist'));
     } finally {
       setCreating(false);
     }
@@ -145,13 +148,7 @@ export default function LibraryScreen() {
           </View>
         </View>
 
-        {error ? (
-          <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-            <ThemedText type="small" style={{ color: theme.danger }}>
-              {error}
-            </ThemedText>
-          </View>
-        ) : null}
+        <ErrorBanner message={error} onRetry={refresh} />
 
         <FlatList
           data={playlists ?? []}
@@ -170,7 +167,7 @@ export default function LibraryScreen() {
                 No playlists yet
               </ThemedText>
             ) : (
-              <ActivityIndicator color={theme.text} style={styles.empty} />
+              <SkeletonTrackRows count={6} />
             )
           }
           renderItem={({ item }) => (
