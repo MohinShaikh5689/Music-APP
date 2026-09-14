@@ -42,7 +42,10 @@ import type { TrackSummary } from '@/lib/music';
 import { useAuth } from '@/lib/auth';
 import { suggestCoverUrl } from '@/lib/cover-suggest';
 import { getLikedPlaylistId, refreshLikes } from '@/lib/likes';
-import { addToQueue, getQueueSnapshot, playTrack, subscribeToQueue } from '@/lib/player';
+import { isOffline, subscribeToNetwork } from '@/lib/network';
+import { openTrackArtist } from '@/lib/open-artist';
+import { shareTrack } from '@/lib/share';
+import { addToQueue, getQueueSnapshot, playNext, playTrack, subscribeToQueue } from '@/lib/player';
 import { shuffled } from '@/lib/shuffle';
 import {
   adoptCover,
@@ -85,6 +88,18 @@ export default function PlaylistPage() {
   const listBottomPadding = useListBottomPadding(false);
   const downloads = useDownloads();
   const offline = playlistDownloadState(downloads, playlistId, tracks ?? []);
+  const noConnection = useSyncExternalStore(subscribeToNetwork, isOffline, isOffline);
+  /** What the find field holds; the list shows only the songs that match it. */
+  const [filter, setFilter] = useState('');
+  const shown = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return tracks ?? [];
+    return (tracks ?? []).filter((track) =>
+      [track.title, track.artist, track.album].some((field) =>
+        field?.toLowerCase().includes(needle)
+      )
+    );
+  }, [tracks, filter]);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
   /**
    * The row to mark as playing.
@@ -97,10 +112,10 @@ export default function PlaylistPage() {
   const playingVideoId = queue.tracks[queue.index]?.videoId;
   // Rebuilt only when what is on disk changes, not on every progress tick.
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
+  // Within the songs on screen, which are all of them unless a find narrows it.
   const currentIndex = useMemo(
-    () =>
-      playingVideoId ? (tracks ?? []).findIndex((t) => t.videoId === playingVideoId) : -1,
-    [tracks, playingVideoId]
+    () => (playingVideoId ? shown.findIndex((t) => t.videoId === playingVideoId) : -1),
+    [shown, playingVideoId]
   );
 
   useEffect(() => {
@@ -170,6 +185,17 @@ export default function PlaylistPage() {
     [tracks]
   );
 
+  // A row found by a search still plays the whole playlist from that song:
+  // the find is a way to reach a song, not a new, shorter queue.
+  const onPlayShown = useCallback(
+    (index: number) => {
+      const song = shown[index];
+      const at = song && tracks ? tracks.indexOf(song) : -1;
+      if (at >= 0) onPlay(at);
+    },
+    [shown, tracks, onPlay]
+  );
+
   const onShuffle = useCallback(() => {
     if (!tracks?.length) return;
     const order = shuffled(tracks);
@@ -216,6 +242,15 @@ export default function PlaylistPage() {
   const [actionsFor, setActionsFor] = useState<TrackSummary | null>(null);
   const trackActions: TrackAction[] = [
     {
+      key: 'next',
+      label: 'Play next',
+      icon: { ios: 'text.insert', android: 'playlist_play', web: 'playlist_play' },
+      onPress: (song) => {
+        setActionsFor(null);
+        playNext(song).catch(() => setError('Could not add that song to the queue'));
+      },
+    },
+    {
       key: 'queue',
       label: 'Add to queue',
       icon: { ios: 'text.append', android: 'queue_music', web: 'queue_music' },
@@ -237,6 +272,28 @@ export default function PlaylistPage() {
         // which is the difference between this and the button on the header.
         if (song.videoId in downloads.tracks) removeTrackDownload(song.videoId);
         else downloadTrack(song);
+      },
+    },
+    {
+      key: 'artist',
+      label: 'Go to the artist',
+      icon: { ios: 'person', android: 'person', web: 'person' },
+      onPress: (song) => {
+        setActionsFor(null);
+        openTrackArtist(song)
+          .then((opened) => {
+            if (!opened) setError('Could not find this artist');
+          })
+          .catch(() => setError('Could not find this artist'));
+      },
+    },
+    {
+      key: 'share',
+      label: 'Share',
+      icon: { ios: 'square.and.arrow.up', android: 'share', web: 'share' },
+      onPress: (song) => {
+        setActionsFor(null);
+        shareTrack(song).catch(() => {});
       },
     },
     {
@@ -496,6 +553,38 @@ export default function PlaylistPage() {
           </ThemedText>
         </View>
       ) : null}
+
+      {/* Part of the header, so it scrolls away with it rather than taking a
+          strip of every screenful of songs. */}
+      {tracks?.length ? (
+        <GlassSurface style={styles.findBar}>
+          <SymbolView
+            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+            size={15}
+            tintColor={theme.textSecondary}
+            fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
+          />
+          <TextInput
+            value={filter}
+            onChangeText={setFilter}
+            placeholder="Find in playlist"
+            placeholderTextColor={theme.textSecondary}
+            returnKeyType="search"
+            autoCorrect={false}
+            style={[styles.findInput, { color: theme.text }]}
+          />
+          {filter ? (
+            <Pressable onPress={() => setFilter('')} hitSlop={10} accessibilityLabel="Clear find">
+              <SymbolView
+                name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }}
+                size={15}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
+              />
+            </Pressable>
+          ) : null}
+        </GlassSurface>
+      ) : null}
     </>
   );
 
@@ -539,13 +628,15 @@ export default function PlaylistPage() {
         </View>
 
         <DraggableTrackList
-          tracks={tracks ?? []}
+          tracks={shown}
           currentIndex={currentIndex}
           downloadedIds={downloadedIds}
           downloadProgress={downloads.progress}
-          onPlay={onPlay}
+          onPlay={onPlayShown}
           onShowActions={setActionsFor}
           onReorder={onReorder}
+          reorderable={!filter.trim()}
+          offline={noConnection}
           refreshing={refreshing}
           onRefresh={refresh}
           contentContainerStyle={{ paddingBottom: listBottomPadding }}
@@ -553,7 +644,9 @@ export default function PlaylistPage() {
           ListEmptyComponent={
             tracks ? (
               <ThemedText themeColor="textSecondary" style={styles.empty}>
-                Nothing here yet. Add songs from the player.
+                {filter.trim()
+                  ? 'No songs here match that.'
+                  : 'Nothing here yet. Add songs from the player.'}
               </ThemedText>
             ) : (
               <ActivityIndicator color={theme.text} style={styles.empty} />
@@ -740,6 +833,21 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  findBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: Spacing.three,
+    marginBottom: Spacing.two,
+    overflow: 'hidden',
+  },
+  findInput: {
+    flex: 1,
+    fontSize: 16,
+    height: '100%',
   },
   offlineLine: {
     flexDirection: 'row',

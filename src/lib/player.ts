@@ -13,6 +13,7 @@ import { noteCurrentTrack, republishNowPlayingIsrc } from './isrc';
 import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downloads';
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
+import { isOffline } from './network';
 import { getRadioTracks, resolveStream, type TrackSummary } from './music';
 import { shuffled } from './shuffle';
 
@@ -444,6 +445,15 @@ export function notePlaybackProgress(positionSec: number, reportedDurationSec = 
     console.log(`Ending ${currentTrack?.title} at its real length of ${known}s`);
     advanceToNextTrack().catch((err) => console.warn('Could not advance at the real end', err));
   }
+  // What happens as a song nears its end: the next one is got ready, and the
+  // fade into it starts. Measured against the length the app believes, so a
+  // downloaded song is not treated as having minutes still to run.
+  const length = trustedDuration(reportedDurationSec, known);
+  if (length > 0) {
+    const remaining = length - positionSec;
+    if (remaining <= PREPARE_LEAD_SEC) prepareNextTrack();
+    maybeStartFadeOut(remaining);
+  }
   // Every few seconds rather than every tick: the service reports once a
   // second, and the resume point does not need that resolution.
   if (Math.abs(positionSec - lastSavedPosition) >= POSITION_SAVE_STEP_SEC) {
@@ -490,6 +500,159 @@ export async function seekTo(positionSec: number): Promise<void> {
  */
 let playingLocal = false;
 
+/** What a play without a connection is refused with, for the screen to show. */
+const OFFLINE_MESSAGE = "You're offline. Only downloaded songs can play.";
+
+type Playable = { url: string; mimeType: string; local: boolean };
+
+/**
+ * How long before the end the next song's stream is looked up.
+ *
+ * Resolving a stream is a round trip to YouTube, and on iOS a second one for
+ * the segment index the playlist is built from - together most of the wait
+ * between one song ending and the next being heard. Done ahead, that wait
+ * happens while the last song is still playing.
+ */
+const PREPARE_LEAD_SEC = 25;
+/**
+ * How old a prepared stream may be and still be used. The URLs last for hours,
+ * but a song paused near its end and picked up much later is better off asking
+ * again than trusting one that has sat that long.
+ */
+const PREPARED_TTL_MS = 10 * 60_000;
+
+let prepared: { videoId: string; at: number; result: Promise<Playable | null> } | null = null;
+
+/**
+ * The song that will play when this one ends by itself, if that can be known
+ * now. Not a repeated song, which is already loaded, and not whatever a
+ * station might add, which has not been fetched yet.
+ */
+function peekNextTrack(): TrackSummary | null {
+  if (queueIndex < 0 || !queue.length || repeatSetting === 'one') return null;
+  if (shuffleOn) {
+    const next = playOrder[orderPosition() + 1];
+    return next != null ? (queue[next] ?? null) : null;
+  }
+  if (queueIndex + 1 < queue.length) return queue[queueIndex + 1];
+  return repeatSetting === 'queue' ? (queue[0] ?? null) : null;
+}
+
+/** Looks up the next song's stream in the background, once per song. */
+function prepareNextTrack(): void {
+  const next = peekNextTrack();
+  if (!next || isOffline() || localTrackUrl(next.videoId)) return;
+  if (prepared?.videoId === next.videoId && Date.now() - prepared.at < PREPARED_TTL_MS) return;
+  console.log(`Preparing ${next.title} ahead of time`);
+  prepared = {
+    videoId: next.videoId,
+    at: Date.now(),
+    // A failure here costs nothing: the song resolves the ordinary way when it
+    // starts, exactly as it would have without this.
+    result: resolveRemote(next).catch((err) => {
+      console.warn('Could not prepare the next song', err);
+      return null;
+    }),
+  };
+}
+
+/**
+ * The prepared stream for a song, handed over once. Still in flight is fine -
+ * waiting for a lookup that is already halfway there beats starting another.
+ */
+async function takePrepared(videoId: string): Promise<Playable | null> {
+  const entry = prepared;
+  if (!entry || entry.videoId !== videoId) return null;
+  prepared = null;
+  if (Date.now() - entry.at > PREPARED_TTL_MS) return null;
+  return entry.result;
+}
+
+/**
+ * Crossfade: the end of a song fading out and the next fading in.
+ *
+ * The native queue holds one song, so two can never actually sound together;
+ * this is the volume of the one player brought down over the last seconds and
+ * back up over the first seconds of the song that follows. Only a song ending
+ * on its own fades - a tap is a choice to hear something now.
+ */
+const CROSSFADE_KEY = 'playback.crossfade';
+export const CROSSFADE_CHOICES: readonly number[] = [0, 3, 6, 9, 12];
+/** How often the volume is moved during a fade. */
+const FADE_STEP_MS = 150;
+
+let crossfadeSec: number | null = null;
+let fadeTimer: ReturnType<typeof setInterval> | null = null;
+/** True from the moment a song starts fading out until the next one starts. */
+let fadingOut = false;
+
+function crossfadeSeconds(): number {
+  if (crossfadeSec == null) {
+    const saved = Number(localStore.get(CROSSFADE_KEY));
+    crossfadeSec = CROSSFADE_CHOICES.includes(saved) ? saved : 0;
+  }
+  return crossfadeSec;
+}
+
+export function getCrossfadeSeconds(): number {
+  return crossfadeSeconds();
+}
+
+export function setCrossfadeSeconds(seconds: number): void {
+  crossfadeSec = CROSSFADE_CHOICES.includes(seconds) ? seconds : 0;
+  localStore.set(CROSSFADE_KEY, String(crossfadeSec));
+  // Turned off halfway through a fade, the song comes straight back up.
+  if (!crossfadeSec && (fadeTimer || fadingOut)) cancelFade();
+}
+
+function clearFadeTimer(): void {
+  if (fadeTimer) clearInterval(fadeTimer);
+  fadeTimer = null;
+}
+
+/** Stops any fade and puts the volume back, for everything that interrupts one. */
+function cancelFade(): void {
+  clearFadeTimer();
+  fadingOut = false;
+  TrackPlayer.setVolume(1).catch(() => {});
+}
+
+function maybeStartFadeOut(remainingSec: number): void {
+  const seconds = crossfadeSeconds();
+  if (!seconds || fadingOut || remainingSec <= 0 || remainingSec > seconds) return;
+  // Nothing to fade into: the same song again, a stop at the end of this one,
+  // or the end of the queue.
+  if (repeatSetting === 'one' || sleepAfterTrack || !peekNextTrack()) return;
+  fadingOut = true;
+  clearFadeTimer();
+  // Driven by where the song is rather than by the clock, so a pause holds the
+  // fade where it is and a seek back out of the last seconds undoes it.
+  fadeTimer = setInterval(() => {
+    TrackPlayer.getProgress()
+      .then(({ position, duration }) => {
+        const left = trustedDuration(duration, currentTrack?.durationSeconds) - position;
+        if (left > seconds + 1) {
+          cancelFade();
+          return;
+        }
+        TrackPlayer.setVolume(Math.max(0, Math.min(1, left / seconds))).catch(() => {});
+      })
+      .catch(() => {});
+  }, FADE_STEP_MS);
+}
+
+/** Brings the song that just started up from silence. */
+function fadeInCurrentTrack(): void {
+  const seconds = crossfadeSeconds();
+  clearFadeTimer();
+  const started = Date.now();
+  fadeTimer = setInterval(() => {
+    const share = Math.min(1, (Date.now() - started) / (seconds * 1000));
+    TrackPlayer.setVolume(share).catch(() => {});
+    if (share >= 1) clearFadeTimer();
+  }, FADE_STEP_MS);
+}
+
 /**
  * Where to play a song from.
  *
@@ -504,7 +667,15 @@ async function resolvePlayableUrl(
 ): Promise<{ url: string; mimeType: string; local: boolean }> {
   const saved = localTrackUrl(track.videoId);
   if (saved) return { url: saved, mimeType: 'audio/mp4', local: true };
+  if (isOffline()) throw new Error(OFFLINE_MESSAGE);
 
+  const ready = await takePrepared(track.videoId);
+  if (ready) return ready;
+  return resolveRemote(track);
+}
+
+/** A song's stream off the network, in the form this platform's player takes. */
+async function resolveRemote(track: TrackSummary): Promise<Playable> {
   const stream = await resolveStream(track.videoId);
 
   // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with
@@ -618,6 +789,9 @@ export async function playOrRecover(): Promise<void> {
   if (await resumePending()) return;
   const { state } = await TrackPlayer.getPlaybackState();
   if (state === State.Error && (await recoverFromPlaybackError())) return;
+  // A fade that was stopped short - by a sleep timer, say - must not leave the
+  // next press of play silent. One still running carries on from where it is.
+  if (!fadeTimer) await TrackPlayer.setVolume(1).catch(() => {});
   await TrackPlayer.play();
 }
 
@@ -650,6 +824,9 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
   // the native player has to exist before it will take a track.
   await setupPlayer();
   const { onDiagnostic } = options;
+  // Refused before anything moves, so the queue and the bar still show the
+  // song that was playing rather than one that never could.
+  if (isOffline() && !localTrackUrl(track.videoId)) throw new Error(OFFLINE_MESSAGE);
   if (options.queue) {
     queue = options.queue;
     queueIndex = options.index ?? options.queue.indexOf(track);
@@ -681,8 +858,15 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
   // moment of the wait before a song starts.
   notePlayed(track);
   noteCurrentTrack(track);
+  // A song arriving while the last one was fading out fades in to match. Any
+  // other start is at full volume, whatever a fade had left it at.
+  const fadeIn = fadingOut && crossfadeSeconds() > 0;
+  clearFadeTimer();
+  fadingOut = false;
+  if (!fadeIn) TrackPlayer.setVolume(1).catch(() => {});
   try {
-    await loadAndPlay(track, onDiagnostic, startAtSec);
+    await loadAndPlay(track, onDiagnostic, startAtSec, fadeIn);
+    if (fadeIn) fadeInCurrentTrack();
     // After the load, never before it: loading resets the player and the reset
     // clears the Now Playing item, which would take the code with it.
     republishNowPlayingIsrc();
@@ -695,7 +879,8 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
 async function loadAndPlay(
   track: TrackSummary,
   onDiagnostic: PlayOptions['onDiagnostic'],
-  startAtSec = 0
+  startAtSec = 0,
+  fadeIn = false
 ): Promise<void> {
   const { url, mimeType, local } = await resolvePlayableUrl(track);
   playingLocal = local;
@@ -721,6 +906,9 @@ async function loadAndPlay(
   // the recovery path does: seeking a freshly loaded item that is already
   // playing reads to SwiftAudioEx as an external pause and stops it.
   if (startAtSec > 1) await TrackPlayer.seekTo(startAtSec);
+  // Silent before the first sample, so the fade in starts from nothing rather
+  // than from a blip of whatever the volume was left at.
+  if (fadeIn) await TrackPlayer.setVolume(0).catch(() => {});
   await TrackPlayer.play();
 }
 
@@ -890,8 +1078,37 @@ export function toggleAutoplayRadio(): void {
   setAutoplayRadio(!radioOn);
 }
 
+/**
+ * The closest song in one direction that is on the phone, for moving through
+ * the queue without a connection. Follows the shuffled order when there is
+ * one, and wraps round only when a loop is on.
+ */
+function nearestDownloaded(direction: 1 | -1): number | null {
+  const order = shuffleOn && playOrder.length ? playOrder : queue.map((_track, index) => index);
+  const at = order.indexOf(queueIndex);
+  if (at < 0) return null;
+  const loops = repeatSetting !== 'off';
+  for (let step = 1; step < order.length; step += 1) {
+    let position = at + direction * step;
+    if (position < 0 || position >= order.length) {
+      if (!loops) return null;
+      position = (position + order.length) % order.length;
+    }
+    const index = order[position];
+    if (queue[index] && localTrackUrl(queue[index].videoId)) return index;
+  }
+  return null;
+}
+
 export async function skipToNextTrack(): Promise<void> {
   if (queueIndex < 0 || !queue.length) return;
+  // Offline, the songs that cannot play are stepped over rather than stopped
+  // at, and a station cannot be asked for more.
+  if (isOffline()) {
+    const next = nearestDownloaded(1);
+    if (next != null) await playTrack(queue[next], { queue, index: next });
+    return;
+  }
   if (shuffleOn) {
     const next = playOrder[orderPosition() + 1];
     if (next != null) {
@@ -950,6 +1167,15 @@ export async function advanceToNextTrack(): Promise<void> {
 
 export async function skipToPreviousTrack(): Promise<void> {
   const { position } = await TrackPlayer.getProgress().catch(() => ({ position: 0 }) as any);
+  if (isOffline() && position <= RESTART_THRESHOLD_SECONDS) {
+    const back = nearestDownloaded(-1);
+    if (back != null) {
+      await playTrack(queue[back], { queue, index: back });
+      return;
+    }
+    await seekTo(0);
+    return;
+  }
   // Shuffled, "back" means back through what was actually played, which is not
   // the row above in the list.
   const previous = shuffleOn ? playOrder[orderPosition() - 1] : queueIndex - 1;
@@ -976,6 +1202,29 @@ export async function addToQueue(track: TrackSummary): Promise<void> {
   // Appended to the shuffled order too, rather than reshuffling: a song added
   // by hand is one someone wants next-ish, not one to scatter.
   if (shuffleOn && playOrder.length) playOrder = [...playOrder, queue.length - 1];
+  saveQueue();
+  publishQueue();
+}
+
+/**
+ * Puts a song straight after the one playing.
+ *
+ * Shuffled, it goes straight after in the play order as well: "next" is a
+ * promise about what is heard, not about where the row sits in the list.
+ */
+export async function playNext(track: TrackSummary): Promise<void> {
+  if (queueIndex < 0 || !queue.length) {
+    await playTrack(track, { queue: [track], index: 0 });
+    return;
+  }
+  const at = queueIndex + 1;
+  queue = [...queue.slice(0, at), track, ...queue.slice(at)];
+  if (shuffleOn && playOrder.length) {
+    // Every index from the insertion point up slides along by one first.
+    const shifted = playOrder.map((index) => (index >= at ? index + 1 : index));
+    const playing = shifted.indexOf(queueIndex);
+    playOrder = [...shifted.slice(0, playing + 1), at, ...shifted.slice(playing + 1)];
+  }
   saveQueue();
   publishQueue();
 }
@@ -1046,8 +1295,10 @@ export async function stopAndForgetQueue(): Promise<void> {
   restored = false;
   saveQueue();
   clearSleepTimer();
+  prepared = null;
   publishQueue();
   await TrackPlayer.reset().catch(() => {});
+  cancelFade();
 }
 
 export async function playQueueIndex(index: number): Promise<void> {

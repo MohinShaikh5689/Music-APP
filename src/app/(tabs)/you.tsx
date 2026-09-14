@@ -24,7 +24,14 @@ import {
 } from '@/lib/history';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
 import { forgetIsrc } from '@/lib/isrc';
-import { getQueueSnapshot, playTrack, subscribeToQueue } from '@/lib/player';
+import {
+  CROSSFADE_CHOICES,
+  getCrossfadeSeconds,
+  getQueueSnapshot,
+  playTrack,
+  setCrossfadeSeconds,
+  subscribeToQueue,
+} from '@/lib/player';
 import { getSpotifyCredentials } from '@/lib/spotify';
 
 /**
@@ -45,6 +52,7 @@ export default function YouScreen() {
   const haptics = useSyncExternalStore(subscribeToHaptics, getHapticsState, getHapticsState);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
   const [cleared, setCleared] = useState(false);
+  const [crossfade, setCrossfade] = useState(getCrossfadeSeconds);
 
   const summary = useMemo(() => summarise(stats), [stats]);
   const saved = Object.keys(downloads.tracks).length;
@@ -161,6 +169,24 @@ export default function YouScreen() {
             ) : null}
             <ThemedText type="small" themeColor="textSecondary">
               Downloads are removed from the playlist they were saved for.
+            </ThemedText>
+          </Card>
+
+          <Card title="Playback">
+            {/* One row that steps through the lengths, rather than a picker:
+                there are only a handful, and the value is right there. */}
+            <Pressable
+              onPress={() => {
+                const at = CROSSFADE_CHOICES.indexOf(crossfade);
+                const next = CROSSFADE_CHOICES[(at + 1) % CROSSFADE_CHOICES.length];
+                setCrossfadeSeconds(next);
+                setCrossfade(next);
+              }}
+              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
+              <Line label="Crossfade" value={crossfade ? `${crossfade} seconds` : 'Off'} />
+            </Pressable>
+            <ThemedText type="small" themeColor="textSecondary">
+              Fades a song out and the next one in when it ends on its own. Tap to change.
             </ThemedText>
           </Card>
 
