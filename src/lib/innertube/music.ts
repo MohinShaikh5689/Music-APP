@@ -1,4 +1,11 @@
-import { fetchLrclibLyrics, fetchNeteaseLyrics, type Lyrics, type LyricsQuery } from '../lyrics';
+import {
+  fetchKugouLyrics,
+  fetchLrclibLyrics,
+  fetchNeteaseLyrics,
+  fetchYouTubeMusicTimedLyrics,
+  type Lyrics,
+  type LyricsQuery,
+} from '../lyrics';
 import { getClient } from './client';
 
 export interface TrackSummary {
@@ -471,7 +478,7 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
  * Lyrics already looked up this session, including the tracks that turned out
  * to have none.
  *
- * Words do not change, and the lookup is up to three requests across two
+ * Words do not change, and the lookup can take a dozen requests across four
  * services before it can even say there are none - so opening the player on
  * the same song twice should not pay for it twice. Kept for the life of the
  * process rather than written down: it is cheap to rebuild and a song whose
@@ -480,9 +487,9 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
 const lyricsCache = new Map<string, Lyrics | null>();
 
 /**
- * Prefers LRCLIB, which has time-synced lyrics; falls back to YouTube Music's
- * own, which are plain text with no timestamps and so can only be read, not
- * followed. Plenty of tracks have neither.
+ * Prefers timed lyrics from wherever they are: KuGou (timed by the word), then
+ * YouTube Music's phone-app lyrics (timed by the line), then LRCLIB and NetEase.
+ * YouTube Music's plain text is the last resort, readable but not followable.
  */
 export async function fetchLyrics(
   query: LyricsQuery & { videoId: string }
@@ -493,8 +500,30 @@ export async function fetchLyrics(
   return found;
 }
 
+/** Kana: lyrics in Japanese, where NetEase's romanised reading is worth having. */
+const KANA = /[぀-ヿ]/;
+
 async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<Lyrics | null> {
-  // LRCLIB first: it matches on album and duration, which is a firmer guard
+  // Asked together, since both are usually worth having. KuGou's word timings
+  // win when it has them; YouTube Music's line timings come next, and they
+  // belong to this exact video, so they cannot be someone else's song.
+  const [youtube, kugou] = await Promise.all([
+    fetchYouTubeMusicTimedLyrics(query.videoId, query.durationSeconds),
+    fetchKugouLyrics(query),
+  ]);
+  const synced =
+    (kugou?.lines?.some((line) => line.words?.length) ? kugou : null) ??
+    (youtube?.lines ? youtube : null) ??
+    (kugou?.lines ? kugou : null);
+  if (synced) {
+    if (!KANA.test(synced.text)) return synced;
+    // Only NetEase carries a romanised reading, and for Japanese that is worth
+    // more than word timings to anyone who cannot read kana.
+    const netease = await fetchNeteaseLyrics(query);
+    return netease?.lines?.some((line) => line.romaji) ? netease : synced;
+  }
+
+  // LRCLIB next: it matches on album and duration, which is a firmer guard
   // against landing on a cover or a remix than a search result is.
   const lrclib = await fetchLrclibLyrics(query);
   if (lrclib?.lines) return lrclib;

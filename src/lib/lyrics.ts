@@ -1,7 +1,8 @@
-// YouTube Music's own lyrics are plain text with no timestamps, so they can be
-// read but never highlighted against playback. LRCLIB is a free, open lyrics
-// database that serves LRC-format synced lyrics with no key or auth, and it is
-// called straight from the device like everything else here.
+import { strFromU8, unzlibSync } from 'fflate';
+
+// Every source here is free, needs no key, and is called straight from the
+// device like everything else: YouTube Music's own timed lyrics, KuGou (which
+// times every word), LRCLIB (an open LRC database) and NetEase (for romaji).
 /** One word of a line, with the moment it is sung. */
 export interface SyncedWord {
   startSec: number;
@@ -144,6 +145,8 @@ export function timedWords(lines: SyncedLine[], index: number, durationSec?: num
 const TITLE_NOISE =
   /\s*[([][^)\]]*\b(official|lyrics?|video|audio|visuali[sz]er|m\/?v|hd|4k|remaster(ed)?|full version|color coded)\b[^)\]]*[)\]]/gi;
 const FEATURED = /\s*[([]\s*(feat|ft)\.?\s[^)\]]*[)\]]/gi;
+/** A film song's "(From "Brahmastra")", which no lyrics service puts in the name. */
+const SOUNDTRACK = /\s*[([]\s*from\s[^)\]]*[)\]]/gi;
 const TRAILING_JOIN = /\s*[-–—|]\s*$/;
 
 /**
@@ -155,7 +158,11 @@ const TRAILING_JOIN = /\s*[-–—|]\s*$/;
  * their own.
  */
 export function lyricsTitle(title: string, artist: string): string {
-  let cleaned = title.replace(TITLE_NOISE, '').replace(FEATURED, '').replace(TRAILING_JOIN, '');
+  let cleaned = title
+    .replace(TITLE_NOISE, '')
+    .replace(FEATURED, '')
+    .replace(SOUNDTRACK, '')
+    .replace(TRAILING_JOIN, '');
 
   const separator = cleaned.match(/\s[-–—]\s/);
   if (separator?.index) {
@@ -563,4 +570,207 @@ export async function fetchNeteaseLyrics(query: LyricsQuery): Promise<Lyrics | n
       query
     )
   );
+}
+
+const YOUTUBE_MUSIC_BASE = 'https://music.youtube.com/youtubei/v1';
+// Asked as the iPhone app, because only the phone apps are sent the timings.
+const YOUTUBE_MUSIC_APP = { clientName: 'IOS_MUSIC', clientVersion: '7.27.0', hl: 'en' };
+const YOUTUBE_MUSIC_APP_UA =
+  'com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)';
+
+async function askYouTubeMusicApp(path: 'next' | 'browse', body: Record<string, string>): Promise<any | null> {
+  try {
+    const response = await fetch(`${YOUTUBE_MUSIC_BASE}/${path}?prettyPrint=false`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': YOUTUBE_MUSIC_APP_UA },
+      body: JSON.stringify({ context: { client: YOUTUBE_MUSIC_APP }, ...body }),
+    });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The first value anywhere in a response that `accept` takes. */
+function findDeep(node: any, accept: (key: string, value: any) => boolean): any {
+  if (!node || typeof node !== 'object') return undefined;
+  for (const [key, value] of Object.entries(node)) {
+    if (accept(key, value)) return value;
+    const found = findDeep(value, accept);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * YouTube Music's own lyrics, with a start time on every line.
+ *
+ * The web client is only ever given the plain text, but the phone apps get the
+ * same lyrics timed. Measured on five tracks across Hindi, Japanese and
+ * English, the web client had timings for none and the phone client for all
+ * five.
+ *
+ * Nothing is matched on a name: the lyrics belong to this exact video, so this
+ * cannot land on a cover or a remix the way a search can.
+ */
+export async function fetchYouTubeMusicTimedLyrics(
+  videoId: string,
+  durationSeconds?: number
+): Promise<Lyrics | null> {
+  const next = await askYouTubeMusicApp('next', { videoId });
+  const browseId = findDeep(
+    next,
+    (key, value) => key === 'browseId' && typeof value === 'string' && value.startsWith('MPLY')
+  );
+  if (!browseId) return null;
+
+  const page = await askYouTubeMusicApp('browse', { browseId });
+  const cues = findDeep(page, (key, value) => key === 'timedLyricsData' && Array.isArray(value));
+  if (!Array.isArray(cues) || !cues.length) return null;
+
+  const lines: SyncedLine[] = cues
+    .map((cue: any) => {
+      const text = String(cue?.lyricLine ?? '').trim();
+      // "♪" marks the music between lines; an empty line already means that.
+      return { timeSec: Number(cue?.cueRange?.startTimeMilliseconds) / 1000, text: text === '♪' ? '' : text };
+    })
+    .filter((line: SyncedLine) => Number.isFinite(line.timeSec))
+    .sort((a: SyncedLine, b: SyncedLine) => a.timeSec - b.timeSec);
+  const text = lines.map((line) => line.text).filter(Boolean).join('\n');
+  if (!text) return null;
+  return {
+    text,
+    lines: hasUsableTimings(lines, durationSeconds) ? lines : undefined,
+    source: 'Lyrics from YouTube Music',
+  };
+}
+
+const KUGOU_SEARCH = 'https://mobileservice.kugou.com/api/v3/search/song';
+const KUGOU_LYRICS_SEARCH = 'https://krcs.kugou.com/search';
+const KUGOU_DOWNLOAD = 'https://lyrics.kugou.com/download';
+/** The fixed key a KRC file is scrambled with, after its "krc1" header. */
+const KRC_KEY = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
+/** "[lineStartMs,lineLengthMs]" then the words, each "<offsetMs,lengthMs,0>word". */
+const KRC_LINE = /^\[(\d+),(\d+)\](.*)$/;
+const KRC_WORD = /<(\d+),(\d+),\d+>([^<]*)/g;
+/**
+ * KuGou's credit lines, which it times as if they were sung over the intro:
+ * "Lyrics by：…", and in Chinese any short label before a colon - "词：",
+ * "合声编写：" - of which there are too many kinds to list.
+ */
+const KUGOU_CREDIT =
+  /^\s*((Lyrics?|Composed|Produced|Arranged|Written|Music)\s*by|[㐀-鿿]{1,6})\s*[:：]/i;
+
+/** A KRC file as text: base64, then XOR-scrambled, then zlib-compressed. */
+function decodeKrc(content: string): string | null {
+  try {
+    const binary = atob(content);
+    if (!binary.startsWith('krc1')) return null;
+    const bytes = new Uint8Array(binary.length - 4);
+    for (let at = 0; at < bytes.length; at++) {
+      bytes[at] = binary.charCodeAt(at + 4) ^ KRC_KEY[at % KRC_KEY.length];
+    }
+    return strFromU8(unzlibSync(bytes));
+  } catch {
+    return null;
+  }
+}
+
+/** Parses KuGou's KRC into lines that carry their own word timings. */
+export function parseKrc(krc: string): SyncedLine[] {
+  const lines: SyncedLine[] = [];
+  for (const raw of krc.split(/\r?\n/)) {
+    const line = raw.match(KRC_LINE);
+    if (!line) continue;
+    const startMs = Number(line[1]);
+    const words: SyncedWord[] = [];
+    for (const word of line[3].matchAll(KRC_WORD)) {
+      const text = word[3];
+      if (!text) continue;
+      // KuGou times the spaces between words as words of their own. Folded into
+      // the word before, the line keeps its spacing without lighting up a gap.
+      if (!text.trim()) {
+        const last = words[words.length - 1];
+        if (last) words[words.length - 1] = { ...last, text: last.text + text };
+        continue;
+      }
+      words.push({ startSec: (startMs + Number(word[1])) / 1000, text });
+    }
+    lines.push({
+      timeSec: startMs / 1000,
+      text: words.map((word) => word.text).join('').trim(),
+      ...(words.length ? { words } : {}),
+    });
+  }
+  return lines.sort((a, b) => a.timeSec - b.timeSec);
+}
+
+function kugouCandidate(song: any): Candidate {
+  return {
+    title: String(song?.songname ?? ''),
+    // Performers arrive joined with "、".
+    artist: String(song?.singername ?? '').replace(/、/g, ', '),
+    durationSeconds: typeof song?.duration === 'number' ? song.duration : undefined,
+  };
+}
+
+/**
+ * KuGou, whose lyrics time every word rather than every line, so karaoke lights
+ * up what is actually being sung instead of an estimate.
+ *
+ * Its catalogue is wide - on a mix of Hindi, Japanese, Chinese and English
+ * tracks it had every one - and Hindi comes romanised, as most people read it.
+ * Found by search, so the result is held to the same checks as every other.
+ */
+export async function fetchKugouLyrics(query: LyricsQuery): Promise<Lyrics | null> {
+  if (!query.title || !query.artist) return null;
+
+  const variants = lyricsTitleVariants(query.title, query.artist);
+  let match: any = null;
+  // Searched with the first performer only: a query naming three of them finds
+  // nothing, and the match is still checked against them all.
+  const leadArtist = query.artist.split(/,|&|\sx\s/i)[0].trim() || query.artist;
+  for (const variant of variants) {
+    // Built by hand: KuGou takes the "+" URLSearchParams writes for a space
+    // literally, and finds nothing.
+    const search = await getJson(
+      `${KUGOU_SEARCH}?format=json&page=1&pagesize=10&showtype=1&keyword=${encodeURIComponent(`${leadArtist} - ${variant}`)}`
+    );
+    const songs = search?.data?.info;
+    if (!Array.isArray(songs)) continue;
+    match = songs.find((song: any) => isSameTrack(kugouCandidate(song), variants, query)) ?? null;
+    if (match) break;
+  }
+  if (!match?.hash) return null;
+
+  const found = kugouCandidate(match);
+  const seconds = query.durationSeconds ?? found.durationSeconds;
+  const candidates = await getJson(
+    `${KUGOU_LYRICS_SEARCH}?ver=1&man=yes&client=mobi&hash=${encodeURIComponent(String(match.hash))}` +
+      `&keyword=${encodeURIComponent(`${found.artist} - ${found.title}`)}` +
+      (seconds ? `&duration=${Math.round(seconds * 1000)}` : '')
+  );
+  const best = candidates?.candidates?.[0];
+  if (!best?.id || !best?.accesskey) return null;
+
+  const download = await getJson(
+    `${KUGOU_DOWNLOAD}?ver=1&client=pc&fmt=krc&charset=utf8&id=${encodeURIComponent(best.id)}&accesskey=${encodeURIComponent(best.accesskey)}`
+  );
+  const krc = typeof download?.content === 'string' ? decodeKrc(download.content) : null;
+  if (!krc) return null;
+
+  const lines = parseKrc(krc).filter(
+    (line, index) =>
+      // The first line is the song's own "Title - Artist", shown over the intro.
+      !(index === 0 && line.timeSec < 1 && /\s-\s/.test(line.text)) &&
+      !KUGOU_CREDIT.test(line.text)
+  );
+  const text = lines.map((line) => line.text).filter(Boolean).join('\n');
+  if (!text) return null;
+  const note = matchNote(found, variants, query);
+  return {
+    text,
+    lines: hasUsableTimings(lines, query.durationSeconds) ? lines : undefined,
+    source: note ? `Lyrics from KuGou · ${note}` : 'Lyrics from KuGou',
+  };
 }
