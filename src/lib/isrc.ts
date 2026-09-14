@@ -1,7 +1,6 @@
 import { Platform } from 'react-native';
 import TrackPlayer from 'react-native-track-player';
 
-import { MusicHaptics } from '../../modules/music-haptics';
 import { localStore } from './local-store';
 import type { TrackSummary } from './music';
 import { searchRecordings as searchSpotify, spotifySearchStatus } from './spotify';
@@ -111,20 +110,9 @@ interface CacheEntry {
 }
 
 /**
- * How long to give iOS to start tapping before trying the next code.
- *
- * Long enough that a haptic track has time to be fetched and begin, short
- * enough that a walk through a handful of codes finishes inside a song.
- */
-const HAPTIC_SETTLE_MS = 9000;
-/** How many codes to walk through before accepting that a song has none. */
-const MAX_HAPTIC_WALK = 6;
-
-/**
  * How many of the other pressings to keep.
  *
- * Nothing reads them today - see the note on the availability check - but they
- * are what a "try the next code" control would need, and they are the only
+ * They are what the "try another code" control steps through, and the only
  * record of what the search actually turned up.
  */
 const MAX_CACHED_CANDIDATES = 32;
@@ -597,41 +585,6 @@ export function noteHapticsPlaying(): void {
 }
 
 /**
- * Walks the other pressings until the phone taps along to one.
- *
- * A recording carries a code per release and only the one Apple's catalogue
- * uses has haptics attached, so the closest match by length is regularly the
- * wrong one. There is no way to ask which: the availability check answers "no"
- * about codes the phone then happily taps to. But the system does report when
- * it starts playing haptics, and it names the recording when it does, so the
- * working method is to publish a code, wait, and see whether anything happens.
- *
- * Nothing is written down along the way. Only a code that was felt is kept -
- * by the observer, not here - so a song that never settles starts from the
- * closest match again next time rather than from wherever this gave up.
- */
-async function walkForHaptics(
-  track: TrackSummary,
-  candidates: string[],
-  isStale: () => boolean
-): Promise<void> {
-  if (!MusicHaptics?.isSupported() || !MusicHaptics.isActive()) return;
-  const walk = candidates.slice(0, MAX_HAPTIC_WALK);
-  for (let index = 1; index < walk.length; index += 1) {
-    await delay(HAPTIC_SETTLE_MS);
-    if (isStale()) return;
-    if (wasFelt(track.videoId)) return;
-    console.log(`No haptics yet; trying ${walk[index]} (${index + 1} of ${walk.length})`);
-    announce(walk[index]);
-  }
-}
-
-/** Whether the phone has been felt to tap along to this song's published code. */
-function wasFelt(videoId: string): boolean {
-  return !!readCache(`${CACHE_PREFIX}${videoId}`)?.v;
-}
-
-/**
  * Publishes the next code found for the song that is playing.
  *
  * The only way left to reach the other pressings. iOS will not say which of
@@ -728,14 +681,17 @@ export function noteCurrentTrack(track: TrackSummary): void {
   settled = false;
   const stale = () => track.videoId !== currentVideoId;
   getIsrc(track, stale)
-    .then(async ({ best, candidates, confirmed }) => {
+    .then(({ best }) => {
       // The song may have moved on while the register was being asked.
       if (stale()) return;
       settled = true;
+      // Published and then left alone. The code used to be swapped for the next
+      // pressing every nine seconds until the status observer reported haptics
+      // playing - a report iOS has never once made on a device. So every song
+      // was walked, working code or not: one that buzzed went quiet mid-song,
+      // and a code picked by hand was replaced before it could be felt. The
+      // hand is the only instrument there is, so the code moves only when asked.
       announce(best);
-      // Nothing to look for, or nothing left to try if it stays silent.
-      if (confirmed || !best || candidates.length < 2) return;
-      await walkForHaptics(track, candidates, stale);
     })
     .catch((err) => {
       if (stale()) return;
