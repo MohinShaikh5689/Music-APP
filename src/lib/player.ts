@@ -676,7 +676,13 @@ async function resolvePlayableUrl(
 
 /** A song's stream off the network, in the form this platform's player takes. */
 async function resolveRemote(track: TrackSummary): Promise<Playable> {
-  const stream = await resolveStream(track.videoId);
+  const stream = await resolveStream(track.videoId, { hls: Platform.OS === 'ios' });
+
+  // iOS prefers YouTube's own HLS audio playlist when there is one: the file
+  // URL is cut off about a megabyte in on some phones (see resolveStream).
+  if (Platform.OS === 'ios' && stream.hlsAudioUrl) {
+    return { url: stream.hlsAudioUrl, mimeType: 'application/vnd.apple.mpegurl', local: false };
+  }
 
   // YouTube's audio-only formats are all fragmented/DASH-style MP4 (moov with
   // no sample table, then sidx/moof/mdat - confirmed by inspecting the bytes).
