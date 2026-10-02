@@ -99,6 +99,12 @@ const SWIPE_VELOCITY = 500;
 const END_RESISTANCE = 0.2;
 /** How far the artwork dims as it leaves. */
 const SWIPE_DIM = 0.4;
+/**
+ * How small the artwork sits while paused, as Apple Music's does: the cover
+ * itself says whether the song is playing, without a look at the button.
+ */
+const PAUSED_ART_SCALE = 0.82;
+const ART_SCALE_SPRING = { damping: 16, stiffness: 160 } as const;
 
 /**
  * Whether to dress this screen as Material rather than as a UIKit sheet.
@@ -232,6 +238,19 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
   // The player's own message is a fixed native string; it stays in the log.
   const errorMessage = playbackState.state === State.Error ? playbackErrorText() : null;
+
+  // Buffering counts as playing: the gap between one song and the next, or a
+  // slow segment, should not make the cover dip and come back. Starts at the
+  // right size, so opening the player on a paused song does not animate.
+  const artFull = isPlaying || isBusy;
+  const artScale = useSharedValue(artFull ? 1 : PAUSED_ART_SCALE);
+  useEffect(() => {
+    artScale.set(withSpring(artFull ? 1 : PAUSED_ART_SCALE, ART_SCALE_SPRING));
+  }, [artFull, artScale]);
+  const artScaleStyle = useAnimatedStyle(() => ({ transform: [{ scale: artScale.value }] }));
+
+  /** Whether the right-hand time reads as what is left or as the whole length. */
+  const [showTotal, setShowTotal] = useState(false);
 
   // Falling back to the queued record throughout: after a restart the queue is
   // restored from the last session but nothing is loaded into the player yet,
@@ -901,7 +920,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                           fade between panels and the swipe are not two animations
                           fighting over one view. */}
                       <Animated.View style={[styles.panel, artworkStyle]}>
-                        <View style={styles.artworkArea}>
+                        <Animated.View style={[styles.artworkArea, artScaleStyle]}>
                           {fullArt ? (
                             <Image
                               source={{ uri: fullArt }}
@@ -922,7 +941,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                               ]}
                             />
                           )}
-                        </View>
+                        </Animated.View>
                         {/* The song's own controls sit with the song: keeping
                             it, and the menu of everything else that applies to
                             what is playing. The row below is about the screen -
@@ -1043,9 +1062,19 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   <ThemedText type="small" themeColor="textSecondary">
                     {formatDuration(shownPosition) ?? '0:00'}
                   </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    -{formatDuration(remaining) ?? '0:00'}
-                  </ThemedText>
+                  <Pressable
+                    onPress={() => setShowTotal((current) => !current)}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showTotal ? 'Song length, show time left' : 'Time left, show song length'
+                    }>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {showTotal
+                        ? (formatDuration(duration) ?? '0:00')
+                        : `-${formatDuration(remaining) ?? '0:00'}`}
+                    </ThemedText>
+                  </Pressable>
                 </View>
               </View>
 
