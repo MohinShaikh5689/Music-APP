@@ -155,7 +155,10 @@ export function DraggableTrackList({
    * playlist scroll badly.
    */
   const countValue = useSharedValue(count);
-  countValue.set(count);
+  // After the render, not during it: Reanimated warns on a write mid-render.
+  useEffect(() => {
+    countValue.set(count);
+  }, [count, countValue]);
   /**
    * Likewise the songs themselves, so committing a move reads the latest list
    * without the commit itself having to change when the list does - which
