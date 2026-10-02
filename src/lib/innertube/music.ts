@@ -68,6 +68,11 @@ export interface StreamResolution {
   bitrate: number;
   audioSampleRate?: number;
   approxDurationMs?: number;
+  /**
+   * YouTube's own HLS playlist for the audio alone, when asked for and
+   * offered. Only iOS asks: see resolveStream.
+   */
+  hlsAudioUrl?: string;
 }
 
 /**
@@ -431,7 +436,10 @@ export async function getRadioTracks(videoId: string): Promise<TrackSummary[]> {
   return out;
 }
 
-export async function resolveStream(videoId: string): Promise<StreamResolution> {
+export async function resolveStream(
+  videoId: string,
+  options: { hls?: boolean } = {}
+): Promise<StreamResolution> {
   const yt = await getClient();
   // Asked as visionOS rather than as the web client the rest of this module
   // browses with. YouTube now refuses to hand stream formats to a web client
@@ -467,6 +475,22 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
   // the media servers are expecting to see on one.
   const url = await format.decipher(yt.session.player);
 
+  // The file URL above is now served only up to about its first megabyte to
+  // some phones - measured on an iPhone: every song stopped at 39.9s, the
+  // start of the first synthesized segment to reach past 1MB, and a freshly
+  // resolved URL stopped at the same byte. YouTube's own HLS playlist splits
+  // the audio into separate ~7s files instead, so no request reaches that far
+  // into anything, and AVPlayer plays it as it is. Best effort: without one,
+  // the caller still has the file URL.
+  let hlsAudioUrl: string | undefined;
+  const manifestUrl = info.streaming_data?.hls_manifest_url;
+  if (options.hls && manifestUrl) {
+    hlsAudioUrl = await pickHlsAudioPlaylist(manifestUrl).catch((err) => {
+      console.warn(`No HLS audio for ${videoId}`, err);
+      return undefined;
+    });
+  }
+
   return {
     videoId,
     url,
@@ -474,7 +498,30 @@ export async function resolveStream(videoId: string): Promise<StreamResolution> 
     bitrate: format.bitrate,
     audioSampleRate: format.audio_sample_rate,
     approxDurationMs: format.approx_duration_ms,
+    hlsAudioUrl,
   };
+}
+
+/**
+ * The audio-only renditions in YouTube's HLS master playlist, best first:
+ * 234 is AAC-LC at ~128kbps, 233 HE-AAC at ~48kbps. The master itself would
+ * have AVPlayer fetch a video track too, so the audio playlist is used alone.
+ */
+const HLS_AUDIO_ITAGS = ['234', '233'];
+
+async function pickHlsAudioPlaylist(manifestUrl: string): Promise<string | undefined> {
+  const res = await fetch(manifestUrl);
+  if (!res.ok) throw new Error(`HLS manifest request failed with status ${res.status}`);
+  const audio = (await res.text())
+    .split('\n')
+    .filter((line) => line.startsWith('#EXT-X-MEDIA:') && line.includes('TYPE=AUDIO'))
+    .map((line) => line.match(/URI="([^"]+)"/)?.[1])
+    .filter((uri): uri is string => !!uri);
+  for (const itag of HLS_AUDIO_ITAGS) {
+    const match = audio.find((uri) => uri.includes(`/itag/${itag}/`));
+    if (match) return match;
+  }
+  return undefined;
 }
 
 /**
