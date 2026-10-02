@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { artworkUrl, FULL_ART_PX } from './artwork';
 import { localStore } from './local-store';
@@ -42,7 +43,15 @@ interface SavedTrack {
   at: number;
   /** Whether the cover was saved next to it. */
   art: boolean;
+  /**
+   * The audio file's extension. Absent on everything saved before iOS began
+   * saving YouTube's HLS audio, which is raw AAC rather than MP4.
+   */
+  ext?: AudioExtension;
 }
+
+type AudioExtension = 'm4a' | 'aac';
+const AUDIO_EXTENSIONS: AudioExtension[] = ['m4a', 'aac'];
 
 interface StoredIndex {
   /**
@@ -152,10 +161,10 @@ function directory(): Directory {
   return dir;
 }
 
-function audioFile(videoId: string): File {
+function audioFile(videoId: string, ext: AudioExtension = 'm4a'): File {
   // The extension is not decoration on iOS: AVFoundation picks a demuxer from
   // it, and a file with none is rejected before it is read.
-  return new File(directory(), `${videoId}.m4a`);
+  return new File(directory(), `${videoId}.${ext}`);
 }
 
 function artFile(videoId: string): File {
@@ -275,8 +284,9 @@ export function isDownloaded(videoId: string): boolean {
  * second without touching the first.
  */
 export function localTrackUrl(videoId: string): string | null {
-  if (!read().saved[videoId] || unplayable.has(videoId)) return null;
-  const file = audioFile(videoId);
+  const saved = read().saved[videoId];
+  if (!saved || unplayable.has(videoId)) return null;
+  const file = audioFile(videoId, saved.ext);
   if (file.exists) return file.uri;
   forget(videoId);
   return null;
@@ -316,7 +326,7 @@ function isWanted(videoId: string): boolean {
 
 /** Removes the files for a song nothing refers to any more. */
 function removeFiles(videoId: string): void {
-  for (const file of [audioFile(videoId), artFile(videoId)]) {
+  for (const file of [...AUDIO_EXTENSIONS.map((ext) => audioFile(videoId, ext)), artFile(videoId)]) {
     try {
       if (file.exists) file.delete();
     } catch {
@@ -355,8 +365,13 @@ function collect(): void {
  * to expires and the token in it is minted per request.
  */
 async function fetchTrack(track: TrackSummary): Promise<void> {
-  const stream = await resolveStream(track.videoId);
-  const destination = audioFile(track.videoId);
+  // iOS saves YouTube's HLS audio for the same reason it streams it: the file
+  // URL is refused about a megabyte in on some phones, which failed every
+  // download there with a 403 (see resolveStream).
+  const stream = await resolveStream(track.videoId, { hls: Platform.OS === 'ios' });
+  const hlsAudioUrl = Platform.OS === 'ios' ? stream.hlsAudioUrl : undefined;
+  const ext: AudioExtension = hlsAudioUrl ? 'aac' : 'm4a';
+  const destination = audioFile(track.videoId, ext);
   if (destination.exists) destination.delete();
 
   // Worked out before the download rather than after it, because it is also
@@ -365,7 +380,12 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   // which reads as a download that has died.
   const expected = expectedBytes(track, stream);
 
-  const task = File.createDownloadTask(stream.url, destination, {
+  const task = hlsAudioUrl
+    ? createHlsAudioDownload(hlsAudioUrl, destination, (share) => {
+        trackProgress.set(track.videoId, share);
+        schedulePublish();
+      })
+    : File.createDownloadTask(stream.url, destination, {
     // Explicit, though it is also the library's default: the whole point of
     // running several of these at once is that each is a real native
     // transfer the OS can keep moving after this JS loop is suspended, not
@@ -396,7 +416,7 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   console.log(
     `Saved ${track.title}: ${Math.round(bytes / 1024)}KB` +
       `${expected ? ` of about ${Math.round(expected / 1024)}KB (${(bytes / expected).toFixed(2)}x)` : ''}` +
-      `, ${durationSec ? Math.round(durationSec) : '?'}s ${stream.mimeType}`
+      `, ${durationSec ? Math.round(durationSec) : '?'}s ${hlsAudioUrl ? 'HLS AAC' : stream.mimeType}`
   );
 
   if (!bytes || (expected && bytes < expected * MIN_SIZE_RATIO)) {
@@ -424,8 +444,75 @@ async function fetchTrack(track: TrackSummary): Promise<void> {
   }
 
   const current = read();
-  current.saved = { ...current.saved, [track.videoId]: { bytes, at: Date.now(), art } };
+  current.saved = { ...current.saved, [track.videoId]: { bytes, at: Date.now(), art, ext } };
   write();
+}
+
+/** Pieces fetched at once: enough to hide each request's round trip. */
+const HLS_PIECES_AT_ONCE = 4;
+/** Tries per piece before the whole song is given up on. */
+const HLS_PIECE_TRIES = 3;
+
+/**
+ * Saves YouTube's HLS audio as one raw AAC file.
+ *
+ * Every piece is an ID3 tag (the timestamp HLS needs) followed by plain ADTS
+ * AAC frames, and ADTS frames simply follow one another - so dropping each tag
+ * and writing the rest end to end makes a file AVFoundation plays like any
+ * other .aac. Done in JS rather than as one native transfer, so unlike the
+ * file download it only moves while the app is running.
+ */
+function createHlsAudioDownload(
+  playlistUrl: string,
+  destination: File,
+  onProgress: (share: number) => void
+): { downloadAsync: () => Promise<void>; cancel: () => void } {
+  let cancelled = false;
+  const downloadAsync = async () => {
+    const res = await fetch(playlistUrl);
+    if (!res.ok) throw new Error(`HLS playlist request failed with status ${res.status}`);
+    const pieces = (await res.text())
+      .split('\n')
+      .map((line) => line.trim())
+      // YouTube lists every piece by its full URL.
+      .filter((line) => line.startsWith('http'));
+    if (!pieces.length) throw new Error('the HLS playlist lists no audio');
+
+    for (let start = 0; start < pieces.length; start += HLS_PIECES_AT_ONCE) {
+      const batch = await Promise.all(
+        pieces.slice(start, start + HLS_PIECES_AT_ONCE).map(fetchHlsPiece)
+      );
+      if (cancelled) throw new Error('cancelled');
+      batch.forEach((bytes, i) => {
+        destination.write(withoutId3(bytes), { append: start + i > 0 });
+      });
+      onProgress(Math.min(0.99, (start + batch.length) / pieces.length));
+    }
+  };
+  return { downloadAsync, cancel: () => (cancelled = true) };
+}
+
+async function fetchHlsPiece(url: string): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`audio piece request failed with status ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (err) {
+      if (attempt >= HLS_PIECE_TRIES) throw err;
+    }
+  }
+}
+
+/** The bytes after a leading ID3v2 tag, or all of them when there is none. */
+export function withoutId3(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 10 || bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) return bytes;
+  // The tag's size is "syncsafe": four bytes of seven bits each, after a
+  // 10-byte header, plus a 10-byte footer when flag bit 4 says there is one.
+  const size = (bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9];
+  const footer = bytes[5] & 0x10 ? 10 : 0;
+  // A copy rather than a view, so the native write sees exactly these bytes.
+  return bytes.slice(Math.min(bytes.length, 10 + size + footer));
 }
 
 /**
