@@ -20,6 +20,7 @@ import { ColorTint } from '@/components/color-tint';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { GlassSurface } from '@/components/glass-surface';
+import { PressableScale } from '@/components/pressable-scale';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -291,6 +292,7 @@ export default function ArtistPage() {
     <>
       <View style={styles.cover}>
         <Image
+          transition={180}
           source={{ uri: albumCover }}
           contentFit="cover"
           style={[styles.coverArt, { backgroundColor: theme.backgroundElement }]}
@@ -582,6 +584,7 @@ export default function ArtistPage() {
                 onPress={() => setOpenAlbum(latest)}
                 style={({ pressed }) => [styles.latestInner, pressed && styles.pressed]}>
                 <Image
+                  transition={180}
                   source={{
                     uri: artworkUrl(latest.thumbnailUrl ?? params.thumbnailUrl, THUMB_ART_PX),
                   }}
@@ -634,6 +637,7 @@ export default function ArtistPage() {
                           onLongPress={() => setActionsFor(item)}
                           style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                           <Image
+                            transition={180}
                             source={{
                               uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
                             }}
@@ -698,11 +702,12 @@ export default function ArtistPage() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.albumRow}>
                 {restOfAlbums.map((item) => (
-                  <Pressable
+                  <PressableScale
                     key={item.id}
                     onPress={() => setOpenAlbum(item)}
-                    style={({ pressed }) => [styles.albumCard, pressed && styles.pressed]}>
+                    style={styles.albumCard}>
                     <Image
+                      transition={180}
                       source={{
                         uri: artworkUrl(item.thumbnailUrl ?? params.thumbnailUrl, THUMB_ART_PX),
                       }}
@@ -717,7 +722,7 @@ export default function ArtistPage() {
                         {item.subtitle}
                       </ThemedText>
                     ) : null}
-                  </Pressable>
+                  </PressableScale>
                 ))}
               </ScrollView>
             </>
@@ -731,7 +736,7 @@ export default function ArtistPage() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.albumRow}>
                 {similarArtists.map((item) => (
-                  <Pressable
+                  <PressableScale
                     key={item.id}
                     // Pushed rather than replaced: someone following a chain of
                     // suggestions expects back to walk it in reverse.
@@ -745,8 +750,9 @@ export default function ArtistPage() {
                         },
                       })
                     }
-                    style={({ pressed }) => [styles.artistCard, pressed && styles.pressed]}>
+                    style={styles.artistCard}>
                     <Image
+                      transition={180}
                       source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
                       contentFit="cover"
                       style={[styles.artistArt, { backgroundColor: theme.backgroundElement }]}
@@ -766,7 +772,7 @@ export default function ArtistPage() {
                         {item.subtitle}
                       </ThemedText>
                     ) : null}
-                  </Pressable>
+                  </PressableScale>
                 ))}
               </ScrollView>
             </>
@@ -880,6 +886,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 34,
+    letterSpacing: -0.8,
     lineHeight: 41,
     fontWeight: '800',
     textAlign: 'center',
@@ -922,6 +929,7 @@ const styles = StyleSheet.create({
   },
   albumName: {
     fontSize: 26,
+    letterSpacing: -0.5,
     lineHeight: 32,
     fontWeight: '800',
     textAlign: 'center',
@@ -929,6 +937,7 @@ const styles = StyleSheet.create({
   },
   albumCount: {
     fontSize: 20,
+    letterSpacing: -0.3,
     lineHeight: 26,
     fontWeight: '600',
     textAlign: 'center',
@@ -1003,6 +1012,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 22,
+    letterSpacing: -0.3,
     lineHeight: 28,
     fontWeight: '700',
     paddingBottom: Spacing.two,

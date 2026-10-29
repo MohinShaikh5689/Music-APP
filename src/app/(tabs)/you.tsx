@@ -126,6 +126,7 @@ export default function YouScreen() {
                     onPress={() => playTrack(entry.track).catch(() => {})}
                     style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                     <Image
+                      transition={180}
                       source={{ uri: artworkUrl(entry.track.thumbnailUrl, THUMB_ART_PX) }}
                       contentFit="cover"
                       style={[styles.art, { backgroundColor: theme.backgroundElement }]}
@@ -377,6 +378,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 34,
+    letterSpacing: -0.8,
     lineHeight: 41,
     fontWeight: '800',
     paddingTop: Spacing.two,
@@ -403,6 +405,7 @@ const styles = StyleSheet.create({
   },
   figureValue: {
     fontSize: 26,
+    letterSpacing: -0.5,
     lineHeight: 32,
     fontWeight: '800',
   },

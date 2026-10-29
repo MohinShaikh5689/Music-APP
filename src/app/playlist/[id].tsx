@@ -425,6 +425,7 @@ export default function PlaylistPage() {
         style={({ pressed }) => [styles.cover, pressed && styles.pressed]}>
         {imageUrl ? (
           <Image
+            transition={180}
             source={{ uri: imageUrl }}
             contentFit="cover"
             style={styles.coverArt}
@@ -848,6 +849,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 26,
+    letterSpacing: -0.5,
     lineHeight: 32,
     fontWeight: '800',
     textAlign: 'center',
@@ -855,6 +857,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 20,
+    letterSpacing: -0.3,
     lineHeight: 26,
     fontWeight: '600',
     textAlign: 'center',
@@ -931,6 +934,7 @@ const styles = StyleSheet.create({
   },
   dialogTitle: {
     fontSize: 20,
+    letterSpacing: -0.3,
     lineHeight: 26,
     fontWeight: '700',
   },

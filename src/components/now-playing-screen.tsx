@@ -56,7 +56,7 @@ import { averageArtworkColor } from '@/lib/artwork-color';
 import { heroFadeColour, playerPalette } from '@/lib/player-palette';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
-import { tapFeedback } from '@/lib/haptics';
+import { lightFeedback, selectionFeedback, tapFeedback } from '@/lib/haptics';
 import { activeLineIndex } from '@/lib/lyrics';
 import { fetchLyrics, getTrackArtist, type Lyrics, type TrackSummary } from '@/lib/music';
 import { SleepTimerSheet } from '@/components/sleep-timer-sheet';
@@ -469,6 +469,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   }));
 
   const skipTo = useCallback((forward: boolean) => {
+    lightFeedback();
     (forward ? skipToNextTrack() : skipToPreviousTrack()).catch(() => {});
   }, []);
 
@@ -1166,6 +1167,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                                 if (!queuedTrack) return;
                                 // The heart puts itself back if the write fails,
                                 // which is the whole report a heart needs to make.
+                                selectionFeedback();
                                 toggleLike(queuedTrack, session.user.id).catch(() => {});
                               }}
                               disabled={!queuedTrack}
@@ -1285,7 +1287,10 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       its own container and reserves the accent for it, where iOS
                       draws a bare glyph and lets size carry the emphasis. */}
                   <Pressable
-                    onPress={() => togglePlayback().catch(() => {})}
+                    onPress={() => {
+                      lightFeedback();
+                      togglePlayback().catch(() => {});
+                    }}
                     hitSlop={16}
                     accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                     android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
@@ -1552,7 +1557,10 @@ function QueueToggle({
   const tint = active ? theme.accentText : theme.text;
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        selectionFeedback();
+        onPress();
+      }}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={label}

@@ -16,6 +16,7 @@ export function ArtistRow({ artist, onPress }: { artist: ArtistSummary; onPress:
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       {artist.thumbnailUrl ? (
         <Image
+          transition={180}
           source={{ uri: artworkUrl(artist.thumbnailUrl, THUMB_ART_PX) }}
           contentFit="cover"
           style={styles.avatar}

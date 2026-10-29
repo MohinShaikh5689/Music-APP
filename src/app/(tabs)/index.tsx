@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
+import { PressableScale } from '@/components/pressable-scale';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonShelves } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
@@ -275,12 +276,13 @@ export default function HomeScreen() {
     onPress: () => void,
     round = false
   ) => (
-    <Pressable
+    <PressableScale
       key={key}
       onPress={onPress}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+      style={styles.card}>
       <View>
         <Image
+          transition={180}
           source={{ uri: artworkUrl(uri, THUMB_ART_PX) }}
           contentFit="cover"
           style={[
@@ -303,7 +305,7 @@ export default function HomeScreen() {
           {subtitle}
         </ThemedText>
       ) : null}
-    </Pressable>
+    </PressableScale>
   );
 
   // A description of a shelf rather than the shelf itself: these are handed
@@ -362,7 +364,7 @@ export default function HomeScreen() {
       {playlists.length ? (
         <View style={styles.playlistGrid}>
           {playlists.map((playlist) => (
-            <Pressable
+            <PressableScale
               key={playlist.id}
               onPress={() =>
                 router.push({
@@ -374,12 +376,9 @@ export default function HomeScreen() {
                   },
                 })
               }
-              style={({ pressed }) => [
-                styles.playlistTile,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
+              style={[styles.playlistTile, { backgroundColor: theme.backgroundElement }]}>
               <Image
+                transition={180}
                 source={{ uri: playlist.imageUrl ?? undefined }}
                 contentFit="cover"
                 style={[styles.playlistTileArt, { backgroundColor: theme.background }]}
@@ -387,7 +386,7 @@ export default function HomeScreen() {
               <ThemedText type="smallBold" numberOfLines={2} style={styles.playlistTileName}>
                 {playlist.name}
               </ThemedText>
-            </Pressable>
+            </PressableScale>
           ))}
         </View>
       ) : null}
@@ -563,6 +562,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 32,
+    letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
   },
@@ -591,6 +591,7 @@ const styles = StyleSheet.create({
   },
   shelfTitle: {
     fontSize: 22,
+    letterSpacing: -0.3,
     lineHeight: 28,
     fontWeight: '700',
     paddingHorizontal: Spacing.three,

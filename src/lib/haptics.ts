@@ -16,3 +16,8 @@ export function tapFeedback(): void {
 export function selectionFeedback(): void {
   Haptics.selectionAsync().catch(() => {});
 }
+
+/** The lightest knock, for the transport: play, pause, skip. */
+export function lightFeedback(): void {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+}

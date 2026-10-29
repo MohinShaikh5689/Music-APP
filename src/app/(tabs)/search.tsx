@@ -508,6 +508,7 @@ export default function SearchScreen() {
                   style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                   {item.thumbnailUrl ? (
                     <Image
+                      transition={180}
                       source={{
                         uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
                       }}
@@ -585,6 +586,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 32,
+    letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
     paddingTop: Spacing.two,

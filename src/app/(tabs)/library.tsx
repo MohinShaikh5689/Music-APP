@@ -439,6 +439,7 @@ const styles = StyleSheet.create({
   },
   dialogTitle: {
     fontSize: 20,
+    letterSpacing: -0.3,
     lineHeight: 26,
     fontWeight: '700',
   },
@@ -461,6 +462,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 32,
+    letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
     paddingTop: Spacing.two,

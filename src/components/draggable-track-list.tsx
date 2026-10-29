@@ -486,6 +486,7 @@ const Row = memo(function Row({
           onPress={() => onPlay(index)}
           style={({ pressed }) => [styles.row, dimmed && styles.dimmed, pressed && styles.pressed]}>
           <Image
+            transition={180}
             source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
             contentFit="cover"
             style={[styles.art, { backgroundColor: theme.backgroundElement }]}

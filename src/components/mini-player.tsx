@@ -20,6 +20,7 @@ import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { lightFeedback } from '@/lib/haptics';
 import { openNowPlaying } from '@/lib/now-playing-visibility';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
 import {
@@ -107,6 +108,7 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
   /** How far the title has been swiped sideways, in points. */
   const swipeX = useSharedValue(0);
   const skip = useCallback((forward: boolean) => {
+    lightFeedback();
     (forward ? skipToNextTrack() : skipToPreviousTrack()).catch(() => {});
   }, []);
 
@@ -187,7 +189,10 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
                   </View>
                 </Animated.View>
                 <Pressable
-                  onPress={() => togglePlayback().catch(() => {})}
+                  onPress={() => {
+                    lightFeedback();
+                    togglePlayback().catch(() => {});
+                  }}
                   hitSlop={12}
                   accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                   style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
@@ -269,7 +274,10 @@ export function DockedMiniPlayer() {
         )}
       </View>
       <Pressable
-        onPress={() => togglePlayback().catch(() => {})}
+        onPress={() => {
+                    lightFeedback();
+                    togglePlayback().catch(() => {});
+                  }}
         hitSlop={10}
         accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         style={({ pressed }) => [styles.dockedButton, pressed && styles.pressed]}>
@@ -289,7 +297,10 @@ export function DockedMiniPlayer() {
       </Pressable>
       {inline ? null : (
         <Pressable
-          onPress={() => skipToNextTrack().catch(() => {})}
+          onPress={() => {
+            lightFeedback();
+            skipToNextTrack().catch(() => {});
+          }}
           disabled={!queue.hasNext}
           hitSlop={10}
           accessibilityLabel="Next"

@@ -182,6 +182,7 @@ export default function AlbumPage() {
           { paddingTop: insets.top + Spacing.five, paddingBottom: listBottomPadding },
         ]}>
         <Image
+          transition={180}
           source={{ uri: cover }}
           contentFit="cover"
           style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
@@ -354,6 +355,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 26,
+    letterSpacing: -0.5,
     lineHeight: 32,
     fontWeight: '700',
     textAlign: 'center',
