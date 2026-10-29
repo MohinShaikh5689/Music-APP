@@ -574,7 +574,23 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
 
   // The cover runs the full width from the very top, as BitChord and Apple
   // Music's full-screen art do, and dissolves into the colours below it.
-  const heroHeight = Math.min(width, height * 0.56);
+  // Measured from the room above the title, so the picture reaches down to
+  // just behind it whatever the screen - a fixed share left a band of plain
+  // colour between the two. Square until the first measurement.
+  const [heroHeight, setHeroHeight] = useState(() => Math.min(width, height * 0.56));
+  const heroRoom = useRef<View>(null);
+  const measureHero = useCallback(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    // Relative to the sheet's own page rather than the window, so neither the
+    // Modal's slide-in nor a drag in progress gets counted in.
+    heroRoom.current?.measureLayout(page, (_x, y, _w, h) => {
+      // The title sits on the last stretch of the fade, as in BitChord.
+      const next = Math.round(y + h + Spacing.four);
+      if (h > 0 && Math.abs(next - heroHeight) > 2) setHeroHeight(next);
+    });
+  }, [heroHeight]);
+  const pageRef = useRef<View>(null);
   const heroFade = use(HeroFade);
   const artworkSource = (track?.artwork as string | undefined) ?? queuedTrack?.thumbnailUrl;
   const fullArt = artworkUrl(artworkSource, FULL_ART_PX);
@@ -773,7 +789,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                 pointerEvents="none"
                 entering={FadeIn.duration(240)}
                 exiting={FadeOut.duration(160)}
-                style={[styles.hero, { height: heroHeight * 1.4 }, artworkStyle]}>
+                style={[styles.hero, { height: heroHeight * 1.35 }, artworkStyle]}>
                 {fullArt ? (
                   <Image
                     source={{ uri: fullArt }}
@@ -800,8 +816,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     position: 'absolute',
                     left: 0,
                     right: 0,
-                    top: heroHeight * 0.5,
-                    height: heroHeight * 0.5,
+                    top: heroHeight * 0.55,
+                    height: heroHeight * 0.45,
                     experimental_backgroundImage: `linear-gradient(180deg, ${heroFade}00, ${heroFade})`,
                   }}
                 />
@@ -811,14 +827,14 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     left: 0,
                     right: 0,
                     top: heroHeight,
-                    height: heroHeight * 0.4,
+                    height: heroHeight * 0.35,
                     experimental_backgroundImage: `linear-gradient(180deg, ${heroFade}, ${heroFade}00)`,
                   }}
                 />
               </Animated.View>
             ) : null}
 
-            <View style={styles.container}>
+            <View ref={pageRef} style={styles.container}>
               {/* Insets from the app's own provider rather than a SafeAreaView:
                   inside the full-screen Modal the native view measured none,
                   which put the grabber up under the Dynamic Island and the
@@ -1102,7 +1118,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         <Animated.View style={[styles.panel, artworkStyle]}>
                           {/* Room for the full-bleed cover drawn behind the
                               page; this panel still takes the swipe. */}
-                          <View style={styles.artworkArea} />
+                          <View ref={heroRoom} onLayout={measureHero} style={styles.artworkArea} />
                           {/* The song's own controls sit with the song: keeping
                               it, and the menu of everything else that applies to
                               what is playing. The row below is about the screen -
