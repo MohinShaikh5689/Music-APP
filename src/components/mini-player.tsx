@@ -13,11 +13,14 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState, useProgress } from 'react-native-track-player';
 
-import { GlassSurface } from '@/components/glass-surface';
+import { NativeTabs } from 'expo-router/unstable-native-tabs';
+
+import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { openNowPlaying } from '@/lib/now-playing-visibility';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
 import {
   getQueueSnapshot,
@@ -27,6 +30,15 @@ import {
   togglePlayback,
   trustedDuration,
 } from '@/lib/player';
+
+/**
+ * Whether the tabs carry the mini player docked in the tab bar, as Apple
+ * Music does on iOS 26 and later: the system's own bottom accessory, glass
+ * and all, which shrinks into the bar alongside it on scroll. Everywhere else
+ * - Android, older iOS, and the pushed pages that cover the tab bar - it is
+ * the floating bar below.
+ */
+export const DOCKED_MINI_PLAYER = Platform.OS === 'ios' && supportsLiquidGlass;
 
 const MINI_ART_SIZE = 44;
 export const MINI_PLAYER_HEIGHT = MINI_ART_SIZE + Spacing.two * 2;
@@ -64,7 +76,8 @@ export function useTabClearance(hasTabBar = true): number {
 export function useListBottomPadding(hasTabBar = true): number {
   const clearance = useTabClearance(hasTabBar);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
-  const active = !!queue.tracks[queue.index];
+  // Docked, the bar is part of the tab bar and UIKit counts it in the inset.
+  const active = !!queue.tracks[queue.index] && !(DOCKED_MINI_PLAYER && hasTabBar);
   return clearance + (active ? MINI_PLAYER_HEIGHT + MINI_PLAYER_GAP * 2 : MINI_PLAYER_GAP);
 }
 
@@ -137,7 +150,7 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
     opacity: 1 - Math.min(Math.abs(swipeX.value) / SWIPE_TRAVEL, 1) * 0.6,
   }));
 
-  if (!track) return null;
+  if (!track || (DOCKED_MINI_PLAYER && hasTabBar)) return null;
 
   return (
     <>
@@ -202,6 +215,97 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
 
       <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
     </>
+  );
+}
+
+/**
+ * The mini player docked in the tab bar (iOS 26+). The system draws the glass
+ * capsule around it; this is only what goes inside.
+ *
+ * Rendered twice by iOS, once per placement: "regular" above the full tab bar
+ * and "inline" squeezed in beside the shrunk one. Holds no state of its own
+ * for that reason - opening the player goes through a shared store.
+ */
+export function DockedMiniPlayer() {
+  const theme = useTheme();
+  const placement = NativeTabs.BottomAccessory.usePlacement();
+  const inline = placement === 'inline';
+  const playbackState = usePlaybackState();
+  const isPlaying = playbackState.state === State.Playing;
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  const track = queue.tracks[queue.index] ?? null;
+  const isBusy =
+    queue.resolving ||
+    playbackState.state === State.Buffering ||
+    playbackState.state === State.Loading;
+  if (!track) return null;
+  const art = inline ? 26 : 34;
+
+  return (
+    <Pressable
+      onPress={openNowPlaying}
+      accessibilityLabel="Open now playing"
+      style={({ pressed }) => [styles.docked, pressed && styles.pressed]}>
+      {track.thumbnailUrl ? (
+        <Image
+          source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+          recyclingKey={track.videoId}
+          contentFit="cover"
+          style={{ width: art, height: art, borderRadius: 6 }}
+        />
+      ) : (
+        <View
+          style={{ width: art, height: art, borderRadius: 6, backgroundColor: theme.backgroundSelected }}
+        />
+      )}
+      <View style={styles.text}>
+        <ThemedText numberOfLines={1} style={styles.dockedTitle}>
+          {track.title}
+        </ThemedText>
+        {inline ? null : (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.dockedArtist}>
+            {track.artist}
+          </ThemedText>
+        )}
+      </View>
+      <Pressable
+        onPress={() => togglePlayback().catch(() => {})}
+        hitSlop={10}
+        accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+        style={({ pressed }) => [styles.dockedButton, pressed && styles.pressed]}>
+        {isBusy ? (
+          <ActivityIndicator size="small" color={theme.text} />
+        ) : (
+          <SymbolView
+            name={{
+              ios: isPlaying ? 'pause.fill' : 'play.fill',
+              android: isPlaying ? 'pause' : 'play_arrow',
+              web: isPlaying ? 'pause' : 'play_arrow',
+            }}
+            size={inline ? 18 : 22}
+            tintColor={theme.text}
+          />
+        )}
+      </Pressable>
+      {inline ? null : (
+        <Pressable
+          onPress={() => skipToNextTrack().catch(() => {})}
+          disabled={!queue.hasNext}
+          hitSlop={10}
+          accessibilityLabel="Next"
+          style={({ pressed }) => [
+            styles.dockedButton,
+            { opacity: queue.hasNext ? 1 : 0.35 },
+            pressed && styles.pressed,
+          ]}>
+          <SymbolView
+            name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
+            size={22}
+            tintColor={theme.text}
+          />
+        </Pressable>
+      )}
+    </Pressable>
   );
 }
 
@@ -294,6 +398,28 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.6,
+  },
+  docked: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two + 2,
+    paddingHorizontal: Spacing.three - 2,
+  },
+  dockedTitle: {
+    fontSize: 15,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  dockedArtist: {
+    fontSize: 13,
+    lineHeight: 16,
+  },
+  dockedButton: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   // Inset by the capsule's radius at each end, so the line runs along the flat
   // part of the bar instead of being clipped away by its curves.
