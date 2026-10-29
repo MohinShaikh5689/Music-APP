@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,7 +14,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { pagePalette } from '@/lib/player-palette';
 import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
@@ -39,7 +40,7 @@ const SIDE_BUTTON = 52;
  * on it can be queued or saved on its own rather than the whole record at once.
  */
 export default function AlbumPage() {
-  const theme = useTheme();
+  const baseTheme = useTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     id: string;
@@ -57,6 +58,11 @@ export default function AlbumPage() {
   // piece of state cannot hold both.
   const [savingToPlaylist, setSavingToPlaylist] = useState<TrackSummary | null>(null);
   const [tint, setTint] = useState<string | null>(null);
+  // The whole page in its artwork's colour, top to bottom, as BitChord does,
+  // rather than a wash that fades to black partway down. Light or dark
+  // setting aside, like the player: the page is the artwork's.
+  const palette = useMemo(() => (tint ? pagePalette(tint) : null), [tint]);
+  const theme = palette ?? baseTheme;
   const listBottomPadding = useListBottomPadding();
 
   const cover = artworkUrl(params.thumbnailUrl, FULL_ART_PX);
@@ -166,6 +172,7 @@ export default function AlbumPage() {
   ];
 
   return (
+    <ThemeOverride value={palette}>
     <ThemedView style={styles.container}>
       <ColorTint tint={tint} />
       <ScrollView
@@ -323,6 +330,7 @@ export default function AlbumPage() {
 
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
+    </ThemeOverride>
   );
 }
 

@@ -1,7 +1,16 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -44,7 +53,7 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { ThemeOverride, useTheme } from '@/hooks/use-theme';
 import { averageArtworkColor } from '@/lib/artwork-color';
-import { playerPalette } from '@/lib/player-palette';
+import { heroFadeColour, playerPalette } from '@/lib/player-palette';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { tapFeedback } from '@/lib/haptics';
@@ -112,12 +121,6 @@ const SWIPE_VELOCITY = 500;
 const END_RESISTANCE = 0.2;
 /** How far the artwork dims as it leaves. */
 const SWIPE_DIM = 0.4;
-/**
- * How small the artwork sits while paused, as Apple Music's does: the cover
- * itself says whether the song is playing, without a look at the button.
- */
-const PAUSED_ART_SCALE = 0.82;
-const ART_SCALE_SPRING = { damping: 16, stiffness: 160 } as const;
 
 /**
  * Whether to dress this screen as Material rather than as a UIKit sheet.
@@ -220,12 +223,18 @@ function CoverThemedPlayer({ visible, onClose }: NowPlayingScreenProps) {
   }, [art]);
 
   const palette = useMemo(() => playerPalette(colour), [colour]);
+  const heroFade = useMemo(() => heroFadeColour(colour), [colour]);
   return (
     <ThemeOverride value={palette}>
-      <PlayerSheet visible={visible} onClose={onClose} />
+      <HeroFade value={heroFade}>
+        <PlayerSheet visible={visible} onClose={onClose} />
+      </HeroFade>
     </ThemeOverride>
   );
 }
+
+/** The colour the full-bleed cover dissolves into; see heroFadeColour. */
+const HeroFade = createContext('#2A2A30');
 
 function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const theme = useTheme();
@@ -293,16 +302,6 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
   // The player's own message is a fixed native string; it stays in the log.
   const errorMessage = playbackState.state === State.Error ? playbackErrorText() : null;
-
-  // Buffering counts as playing: the gap between one song and the next, or a
-  // slow segment, should not make the cover dip and come back. Starts at the
-  // right size, so opening the player on a paused song does not animate.
-  const artFull = isPlaying || isBusy;
-  const artScale = useSharedValue(artFull ? 1 : PAUSED_ART_SCALE);
-  useEffect(() => {
-    artScale.set(withSpring(artFull ? 1 : PAUSED_ART_SCALE, ART_SCALE_SPRING));
-  }, [artFull, artScale]);
-  const artScaleStyle = useAnimatedStyle(() => ({ transform: [{ scale: artScale.value }] }));
 
   /** Whether the right-hand time reads as what is left or as the whole length. */
   const [showTotal, setShowTotal] = useState(false);
@@ -573,7 +572,10 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
     [duration]
   );
 
-  const artSize = Math.min(width - Spacing.four * 2, height * 0.34, 320);
+  // The cover runs the full width from the very top, as BitChord and Apple
+  // Music's full-screen art do, and dissolves into the colours below it.
+  const heroHeight = Math.min(width, height * 0.56);
+  const heroFade = use(HeroFade);
   const artworkSource = (track?.artwork as string | undefined) ?? queuedTrack?.thumbnailUrl;
   const fullArt = artworkUrl(artworkSource, FULL_ART_PX);
   const thumbArt = artworkUrl(artworkSource, THUMB_ART_PX);
@@ -765,6 +767,56 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
         <Animated.View style={[styles.container, styles.sheet, sheetStyle]}>
           <ThemedView style={styles.container}>
             <ArtworkBackdrop uri={thumbArt} />
+
+            {!compact ? (
+              <Animated.View
+                pointerEvents="none"
+                entering={FadeIn.duration(240)}
+                exiting={FadeOut.duration(160)}
+                style={[styles.hero, { height: heroHeight * 1.4 }, artworkStyle]}>
+                {fullArt ? (
+                  <Image
+                    source={{ uri: fullArt }}
+                    // The list/mini-bar rendition is already on disk, so it
+                    // paints immediately and the full-size image fades in over it.
+                    placeholder={{ uri: thumbArt }}
+                    placeholderContentFit="cover"
+                    contentFit="cover"
+                    transition={200}
+                    style={{ width, height: heroHeight }}
+                  />
+                ) : null}
+                {/* The status bar and grabber stay readable over a light cover. */}
+                <View
+                  style={[
+                    styles.heroTopShade,
+                    { experimental_backgroundImage: 'linear-gradient(180deg, #00000059, #00000000)' },
+                  ]}
+                />
+                {/* Dissolves into the colour below, then that colour into the
+                    blurred cover behind - no hard edge anywhere. */}
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    top: heroHeight * 0.5,
+                    height: heroHeight * 0.5,
+                    experimental_backgroundImage: `linear-gradient(180deg, ${heroFade}00, ${heroFade})`,
+                  }}
+                />
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    top: heroHeight,
+                    height: heroHeight * 0.4,
+                    experimental_backgroundImage: `linear-gradient(180deg, ${heroFade}, ${heroFade}00)`,
+                  }}
+                />
+              </Animated.View>
+            ) : null}
 
             <View style={styles.container}>
               {/* Insets from the app's own provider rather than a SafeAreaView:
@@ -1048,28 +1100,9 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                             fade between panels and the swipe are not two animations
                             fighting over one view. */}
                         <Animated.View style={[styles.panel, artworkStyle]}>
-                          <Animated.View style={[styles.artworkArea, artScaleStyle]}>
-                            {fullArt ? (
-                              <Image
-                                source={{ uri: fullArt }}
-                                // The list/mini-bar rendition is already on disk, so it
-                                // paints immediately and the full-size image (~400KB) fades
-                                // in over it rather than leaving the screen blank.
-                                placeholder={{ uri: thumbArt }}
-                                placeholderContentFit="cover"
-                                contentFit="cover"
-                                transition={200}
-                                style={[styles.artwork, { width: artSize, height: artSize }]}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.artwork,
-                                  { width: artSize, height: artSize, backgroundColor: theme.backgroundElement },
-                                ]}
-                              />
-                            )}
-                          </Animated.View>
+                          {/* Room for the full-bleed cover drawn behind the
+                              page; this panel still takes the swipe. */}
+                          <View style={styles.artworkArea} />
                           {/* The song's own controls sit with the song: keeping
                               it, and the menu of everything else that applies to
                               what is playing. The row below is about the screen -
@@ -1526,6 +1559,19 @@ function QueueToggle({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  hero: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+  heroTopShade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 140,
   },
   // The title on its own line, the toggles as a row of wide buttons beneath
   // it, as Apple Music lays out its queue.

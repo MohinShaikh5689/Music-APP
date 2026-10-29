@@ -27,7 +27,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useDownloads } from '@/hooks/use-downloads';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { pagePalette } from '@/lib/player-palette';
 import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX } from '@/lib/artwork';
 import { confirmDestructive } from '@/lib/confirm';
@@ -66,7 +67,7 @@ import {
 const COVER = 240;
 
 export default function PlaylistPage() {
-  const theme = useTheme();
+  const baseTheme = useTheme();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id: string; name?: string; imageUrl?: string }>();
   const playlistId = params.id;
@@ -88,6 +89,11 @@ export default function PlaylistPage() {
   const [imageError, setImageError] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | undefined>(undefined);
   const [tint, setTint] = useState<string | null>(null);
+  // The whole page in its artwork's colour, top to bottom, as BitChord does,
+  // rather than a wash that fades to black partway down. Light or dark
+  // setting aside, like the player: the page is the artwork's.
+  const palette = useMemo(() => (tint ? pagePalette(tint) : null), [tint]);
+  const theme = palette ?? baseTheme;
   const [error, setError] = useState<string | null>(null);
   const listBottomPadding = useListBottomPadding(false);
   const downloads = useDownloads();
@@ -606,6 +612,7 @@ export default function PlaylistPage() {
   );
 
   return (
+    <ThemeOverride value={palette}>
     <ThemedView style={styles.container}>
       <ColorTint tint={tint} />
 
@@ -782,6 +789,7 @@ export default function PlaylistPage() {
 
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
+    </ThemeOverride>
   );
 }
 
