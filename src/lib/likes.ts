@@ -70,17 +70,26 @@ export async function loadLikes(userId: string | undefined): Promise<void> {
   }
   if (loadedFor === userId) return;
   loadedFor = userId;
-  const playlists = await listPlaylists();
-  const liked = playlists.find((playlist) => playlist.name === LIKED_PLAYLIST_NAME);
-  playlistId = liked?.id ?? null;
-  if (!playlistId) {
-    // Not created here: an account that has never liked anything should not
-    // grow an empty playlist just for opening the app.
-    publish(new Set());
-    return;
+  try {
+    // Both reads fall back to the copy kept on the device, so the hearts are
+    // right offline too.
+    const playlists = await listPlaylists();
+    const liked = playlists.find((playlist) => playlist.name === LIKED_PLAYLIST_NAME);
+    playlistId = liked?.id ?? null;
+    if (!playlistId) {
+      // Not created here: an account that has never liked anything should not
+      // grow an empty playlist just for opening the app.
+      publish(new Set());
+      return;
+    }
+    const tracks = await getPlaylistTracks(playlistId);
+    publish(new Set(tracks.map((track) => track.videoId)));
+  } catch (err) {
+    // Not marked as loaded, so the next attempt - the connection coming back,
+    // or the next launch - reads them again instead of keeping none for good.
+    if (loadedFor === userId) loadedFor = null;
+    throw err;
   }
-  const tracks = await getPlaylistTracks(playlistId);
-  publish(new Set(tracks.map((track) => track.videoId)));
 }
 
 /** Made on the first like rather than on sign up, so it is never empty. */

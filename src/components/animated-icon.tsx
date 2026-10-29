@@ -141,7 +141,9 @@ const styles = StyleSheet.create({
   },
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#208AEF',
+    // The native splash's own colour, so the hand-over from it is seamless
+    // instead of a flash of the template's blue.
+    backgroundColor: '#12060A',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,

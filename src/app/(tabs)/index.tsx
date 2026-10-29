@@ -25,7 +25,9 @@ import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { useAuth } from '@/lib/auth';
 import { listFavouriteArtists } from '@/lib/favourites';
-import { resumeDownloads } from '@/lib/downloads';
+import { localArtworkUrl, resumeDownloads, savedTracks } from '@/lib/downloads';
+import { useDownloads } from '@/hooks/use-downloads';
+import { isOffline, subscribeToNetwork } from '@/lib/network';
 import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib/history';
 import {
   getArtist,
@@ -46,6 +48,8 @@ const TILE_ART = 56;
 const MAX_ARTIST_SHELVES = 6;
 /** Enough to browse sideways through, short of a shelf nobody reaches the end of. */
 const MAX_SIMILAR_ARTISTS = 20;
+/** Cards on the downloads shelf; playing one still queues every saved song. */
+const MAX_DOWNLOADED_SHELF = 30;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -76,6 +80,14 @@ export default function HomeScreen() {
   const listBottomPadding = useListBottomPadding();
   const history = useSyncExternalStore(subscribeToHistory, getHistorySnapshot, getHistorySnapshot);
   const recent = history.slice(0, RECENT_SHELF_SIZE);
+  const offline = useSyncExternalStore(subscribeToNetwork, isOffline, isOffline);
+  const downloads = useDownloads();
+  // Rebuilt when what is on disk changes, not on every progress tick.
+  const downloaded = useMemo(
+    () => savedTracks(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [downloads.tracks]
+  );
 
   useEffect(() => {
     setupPlayer().catch((err) => console.warn('Player setup failed', err));
@@ -92,9 +104,13 @@ export default function HomeScreen() {
     // Gathered together so a pull can end when all of it has landed, rather
     // than when whichever part happens to finish last quietly does.
     Promise.allSettled([
-      getHomeFeed().then((result) => {
-        if (!cancelled) setShelves(result);
-      }),
+      // Offline the feed can only fail, and only after a wait spent showing
+      // placeholder shelves, so the page goes straight to what is saved.
+      offline
+        ? Promise.reject(new Error('offline'))
+        : getHomeFeed().then((result) => {
+            if (!cancelled) setShelves(result);
+          }),
       userId
         ? listPlaylists().then((items) => {
             if (!cancelled) setPlaylistsFor({ userId, items });
@@ -111,7 +127,9 @@ export default function HomeScreen() {
       const failed = results.find((result) => result.status === 'rejected');
       if (failed?.status === 'rejected') {
         setShelves((current) => current ?? []);
-        setError(friendlyError(failed.reason, 'Could not load home'));
+        // Offline the banner above already says why, and the downloads shelf
+        // is what this page has to offer - a red error on top reads as broken.
+        setError(isOffline() ? null : friendlyError(failed.reason, 'Could not load home'));
       } else {
         setError(null);
       }
@@ -120,7 +138,9 @@ export default function HomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [userId, reloadToken]);
+    // The connection coming back is a reload of its own, so the page fills in
+    // without having to be pulled.
+  }, [userId, reloadToken, offline]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -319,7 +339,7 @@ export default function HomeScreen() {
       {/* With no artists picked this page would be the same for everyone
           and say nothing about why. Signing out is no longer a case to
           handle here: there is no way into the app without an account. */}
-      {!favourites.length ? (
+      {!favourites.length && !offline ? (
         <Pressable
           onPress={() => setPicking(true)}
           style={({ pressed }) => [
@@ -374,7 +394,27 @@ export default function HomeScreen() {
     </>
   );
 
+  const downloadedShelf = downloaded.length
+    ? shelf(
+        'downloaded',
+        offline ? 'Ready offline' : 'Downloaded',
+        downloaded.slice(0, MAX_DOWNLOADED_SHELF).map((track, index) =>
+          artCard(
+            `downloaded-${track.videoId}`,
+            localArtworkUrl(track.videoId) ?? track.thumbnailUrl,
+            track.title,
+            track.artist,
+            // The whole of what is saved, not just the cards drawn, so a
+            // song finishing carries on into the next one on the phone.
+            () => play(downloaded, index, `downloaded-${track.videoId}`)
+          )
+        )
+      )
+    : null;
+
   const allShelves = [
+    // First with no connection: it is the one shelf that still plays.
+    offline ? downloadedShelf : null,
     recent.length
       ? shelf(
           'Recently played',
@@ -392,6 +432,8 @@ export default function HomeScreen() {
           )
         )
       : null,
+
+    offline ? null : downloadedShelf,
 
     ...favourites.slice(0, MAX_ARTIST_SHELVES).map((artist) => {
       const tracks = artistShelves[artist.id];
