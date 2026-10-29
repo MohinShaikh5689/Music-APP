@@ -9,7 +9,9 @@ import { SystemVolume, type OutputRoute } from '../../modules/system-volume';
  * Null where the native side is missing: web, and builds made before it was
  * added, which an OTA update can still reach. The label is simply left off.
  */
-let current: OutputRoute | null = null;
+// Read up front: React asks for the snapshot before it subscribes, and a
+// null there left the label blank until the route next changed.
+let current: OutputRoute | null = read();
 let subscription: EventSubscription | null = null;
 const listeners = new Set<() => void>();
 
@@ -24,7 +26,12 @@ function read(): OutputRoute | null {
 export function subscribeToOutputRoute(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
-    current = read();
+    // The route may have changed while nothing was listening.
+    const fresh = read();
+    if (fresh?.name !== current?.name || fresh?.kind !== current?.kind) {
+      current = fresh;
+      queueMicrotask(() => listeners.forEach((each) => each()));
+    }
     if (SystemVolume?.getOutputRoute) {
       subscription = SystemVolume.addListener('onRouteChange', (route) => {
         current = route;
