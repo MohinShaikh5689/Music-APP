@@ -1,6 +1,6 @@
 import { localStore } from './local-store';
 import { isOffline } from './network';
-import { PLAYLISTS_TABLE, PLAYLIST_TRACKS_TABLE, supabase } from './supabase';
+import { PLAYLISTS_TABLE, PLAYLIST_TRACKS_TABLE, storedSession, supabase } from './supabase';
 import type { TrackSummary } from './music';
 
 /** Rows written per request when renumbering a playlist. */
@@ -48,10 +48,11 @@ function toTrack(row: TrackRow): TrackSummary {
  */
 const LISTING_CACHE_PREFIX = 'playlists.listing.';
 
-async function listingCacheKey(): Promise<string | null> {
+function listingCacheKey(): string | null {
   // Read from the session stored on the device, which needs no connection.
-  const { data } = await supabase.auth.getSession();
-  const userId = data.session?.user.id;
+  // getSession() does when the access token has expired, and offline it then
+  // answers with no session at all - which is when this copy is needed most.
+  const userId = storedSession()?.user.id;
   return userId ? `${LISTING_CACHE_PREFIX}${userId}` : null;
 }
 
@@ -67,7 +68,7 @@ function readListing(cacheKey: string | null): Playlist[] | null {
 }
 
 export async function listPlaylists(): Promise<Playlist[]> {
-  const cacheKey = await listingCacheKey().catch(() => null);
+  const cacheKey = listingCacheKey();
   // Offline the request can only fail, and only after waiting to, so the last
   // listing is the answer straight away.
   if (isOffline()) {
@@ -198,14 +199,51 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
   if (error) throw error;
 }
 
+/**
+ * Each playlist's songs as they last came back, for the same reason as the
+ * listing above: a playlist that was opened once can still be opened with no
+ * connection, and any of its songs that are downloaded still play from it.
+ * Playlist ids are unique across accounts, so they need no account prefix.
+ */
+const TRACKS_CACHE_PREFIX = 'playlists.tracks.';
+
+function readTracks(playlistId: string): TrackSummary[] | null {
+  const cached = localStore.get(`${TRACKS_CACHE_PREFIX}${playlistId}`);
+  if (!cached) return null;
+  try {
+    return JSON.parse(cached) as TrackSummary[];
+  } catch {
+    return null;
+  }
+}
+
 export async function getPlaylistTracks(playlistId: string): Promise<TrackSummary[]> {
-  const { data, error } = await supabase
-    .from(PLAYLIST_TRACKS_TABLE)
-    .select('video_id, title, artist, artist_id, album, duration_seconds, thumbnail_url')
-    .eq('playlist_id', playlistId)
-    .order('position', { ascending: true });
-  if (error) throw error;
-  return (data ?? []).map(toTrack);
+  if (isOffline()) {
+    const cached = readTracks(playlistId);
+    if (cached) return cached;
+  }
+  try {
+    const { data, error } = await supabase
+      .from(PLAYLIST_TRACKS_TABLE)
+      .select('video_id, title, artist, artist_id, album, duration_seconds, thumbnail_url')
+      .eq('playlist_id', playlistId)
+      .order('position', { ascending: true });
+    if (error) throw error;
+    const tracks = (data ?? []).map(toTrack);
+    try {
+      localStore.set(`${TRACKS_CACHE_PREFIX}${playlistId}`, JSON.stringify(tracks));
+    } catch {
+      // Only the offline copy is lost.
+    }
+    return tracks;
+  } catch (err) {
+    const cached = readTracks(playlistId);
+    if (cached) {
+      console.warn('Playlist songs could not be loaded; showing the last copy', err);
+      return cached;
+    }
+    throw err;
+  }
 }
 
 /**

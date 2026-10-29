@@ -272,6 +272,18 @@ export function savedPlaylistTracks(playlistId: string): TrackSummary[] | null {
   return ids.map((videoId) => current.wanted[videoId]).filter((track): track is TrackSummary => !!track);
 }
 
+/**
+ * Every song on the phone, most recently saved first, as full records ready
+ * to queue - what the home page offers when there is no connection.
+ */
+export function savedTracks(): TrackSummary[] {
+  const current = read();
+  return Object.entries(current.saved)
+    .sort(([, a], [, b]) => b.at - a.at)
+    .map(([videoId]) => current.wanted[videoId])
+    .filter((track): track is TrackSummary => !!track);
+}
+
 export function isDownloaded(videoId: string): boolean {
   return !!read().saved[videoId];
 }

@@ -33,6 +33,14 @@ import {
   subscribeToQueue,
 } from '@/lib/player';
 import { getSpotifyCredentials } from '@/lib/spotify';
+import {
+  applyUpdate,
+  checkForUpdate,
+  updatesAvailable,
+  useUpdates,
+  versionLabel,
+  type UpdateCheckOutcome,
+} from '@/lib/updates';
 
 /**
  * Everything about this listener rather than about the music.
@@ -53,6 +61,19 @@ export default function YouScreen() {
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
   const [cleared, setCleared] = useState(false);
   const [crossfade, setCrossfade] = useState(getCrossfadeSeconds);
+  const { isUpdatePending } = useUpdates();
+  const [checking, setChecking] = useState(false);
+  const [updateOutcome, setUpdateOutcome] = useState<UpdateCheckOutcome | null>(null);
+
+  const onUpdatePress = useCallback(async () => {
+    if (isUpdatePending) {
+      applyUpdate().catch(() => {});
+      return;
+    }
+    setChecking(true);
+    setUpdateOutcome(await checkForUpdate(true));
+    setChecking(false);
+  }, [isUpdatePending]);
 
   const summary = useMemo(() => summarise(stats), [stats]);
   const saved = Object.keys(downloads.tracks).length;
@@ -247,6 +268,21 @@ export default function YouScreen() {
             ) : null}
           </Card>
 
+          <Card title="About">
+            <Line label="Version" value={versionLabel()} />
+            {updatesAvailable() ? (
+              <Pressable
+                onPress={onUpdatePress}
+                disabled={checking}
+                style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
+                <Line
+                  label={isUpdatePending ? 'Restart to update' : 'Check for updates'}
+                  value={checking ? 'Checking…' : updateNote(updateOutcome)}
+                />
+              </Pressable>
+            ) : null}
+          </Card>
+
           <GlassSurface style={styles.signOut}>
             <Pressable
               onPress={() => signOut().catch(() => {})}
@@ -434,3 +470,16 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+function updateNote(outcome: UpdateCheckOutcome | null): string {
+  switch (outcome) {
+    case 'up-to-date':
+      return 'Up to date';
+    case 'offline':
+      return 'Offline';
+    case 'failed':
+      return 'Try again';
+    default:
+      return '';
+  }
+}

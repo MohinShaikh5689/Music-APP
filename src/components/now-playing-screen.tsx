@@ -87,6 +87,8 @@ const LYRICS_LEAD = 140;
 /** How far down, or how fast, the player has to be dragged to close it. */
 const DISMISS_DISTANCE = 120;
 const DISMISS_VELOCITY = 900;
+/** How round the sheet's top corners get once it is pulled clear of the edge. */
+const SHEET_RADIUS = 28;
 
 /**
  * How far across the screen, or how fast, a swipe has to be to change track.
@@ -381,14 +383,37 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
     })
     .onEnd((event) => {
       if (event.translationY > DISMISS_DISTANCE || event.velocityY > DISMISS_VELOCITY) {
-        runOnJS(onClose)();
+        // Carried the rest of the way off by the drag itself, and only then
+        // closed. Handing a half-dragged sheet to the Modal's own exit made
+        // two animations of one dismissal: the content stayed where the finger
+        // left it while the window slid away beneath it, which is what left a
+        // stray band of player behind at the bottom of the screen.
+        dragY.value = withTiming(
+          height,
+          { duration: Math.max(140, 260 - Math.abs(event.velocityY) / 12) },
+          (finished) => {
+            if (finished) runOnJS(onClose)();
+          }
+        );
         return;
       }
       dragY.value = withSpring(0, { damping: 22, stiffness: 240 });
     });
 
-  const contentStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
+  // The whole sheet moves - backdrop and all - so what a drag uncovers is the
+  // app underneath, as with any card pulled down, rather than an empty band of
+  // the player's own background. The corners round as it leaves the edges.
+  const sheetStyle = useAnimatedStyle(() => {
+    const radius = Math.min(dragY.value / 3, SHEET_RADIUS);
+    return {
+      transform: [{ translateY: dragY.value }],
+      borderTopLeftRadius: radius,
+      borderTopRightRadius: radius,
+    };
+  });
+
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: height > 0 ? 0.45 * (1 - Math.min(dragY.value / height, 1)) : 0,
   }));
 
   const skipTo = useCallback((forward: boolean) => {
@@ -656,698 +681,699 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
     <Modal
       visible={visible}
       animationType="slide"
-      // Android's Modal is a Dialog, and a presentation style means nothing to
-      // it. Dropped there because RN refuses to honour `transparent` alongside
-      // one, and transparent is what matters below.
-      presentationStyle={MATERIAL ? undefined : Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
-      // The dialog's window is otherwise painted with the platform's own
-      // window background, which is white. Nothing showed it while the content
-      // covered the screen, but the dismiss drag pushes the content down and
-      // the exit animation slides the window away, and both let it through -
-      // so a drag to dismiss flashed white before the player left. Transparent
-      // leaves the background to the themed view inside, which is the colour
-      // the page is meant to be.
-      transparent={MATERIAL}
+      // Full screen on both platforms. iOS's page sheet stopped short of the
+      // top of the screen, leaving a band of the app showing above the player,
+      // and pushed the screen behind it back - which then had to spring
+      // forward again, under the tab bar, every time the player closed.
+      // Transparent, so the window itself paints nothing: the sheet inside
+      // draws its own background and is what moves when it is dragged, so
+      // no stray window colour is ever let through - Android's dialog window is
+      // otherwise white, and iOS's was the band left at the bottom.
+      transparent
       // A transparent dialog no longer stretches under the system bars on its
       // own, and this screen is full-bleed artwork behind both of them.
-      statusBarTranslucent={MATERIAL}
-      navigationBarTranslucent={MATERIAL}
-      // Left off deliberately: UIKit's own sheet drag is a gesture on the whole
-      // sheet, which is what let a drag along either bar pull the player down.
-      // dismissDrag replaces it. onRequestClose still serves Android's back
-      // gesture, and onDismiss the older iOS path.
+      statusBarTranslucent
+      navigationBarTranslucent
+      // Left off deliberately: dismissDrag is the gesture, and it covers the
+      // artwork alone so a drag along either bar is never read as a dismissal.
+      // onRequestClose still serves Android's back gesture.
       allowSwipeDismissal={false}
-      onRequestClose={onClose}
-      onDismiss={onClose}>
+      onRequestClose={onClose}>
       {/* Gesture handler does not reach into a Modal's own view hierarchy from
           the root of the app, so the sheet needs its own root. */}
       <GestureHandlerRootView style={styles.container}>
-        <ThemedView style={styles.container}>
-          <ArtworkBackdrop uri={thumbArt} />
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}
+        />
+        <Animated.View style={[styles.container, styles.sheet, sheetStyle]}>
+          <ThemedView style={styles.container}>
+            <ArtworkBackdrop uri={thumbArt} />
 
-          <Animated.View style={[styles.container, contentStyle]}>
-            <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
-              <GestureDetector gesture={Gesture.Race(dismissDrag, trackSwipe)}>
-                <View style={styles.topArea}>
-                  {/* A pill to pull, or an arrow to press. The pill is the iOS
-                      sheet's own convention and means nothing on Android,
-                      where a full-screen player is closed from a button in the
-                      top bar - so it becomes one there. Both still answer the
-                      downward drag, which is the gesture either way. */}
-                  {MATERIAL ? (
-                    <View style={styles.topBar}>
-                      <Pressable
-                        onPress={onClose}
-                        accessibilityLabel="Close now playing"
-                        android_ripple={RIPPLE}
-                        style={styles.iconButton}>
-                        <SymbolView
-                          name={{
-                            ios: 'chevron.down',
-                            android: 'keyboard_arrow_down',
-                            web: 'keyboard_arrow_down',
-                          }}
-                          size={26}
-                          tintColor={theme.text}
-                          fallback={<ThemedText style={styles.glyphFallback}>⌄</ThemedText>}
-                        />
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
-                      <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
-                    </Pressable>
-                  )}
-
-                  {compact && (
-                    <View style={styles.compactHeader}>
-                      {thumbArt ? (
-                        <Image source={{ uri: thumbArt }} contentFit="cover" style={styles.compactArt} />
-                      ) : (
-                        <View style={[styles.compactArt, { backgroundColor: theme.backgroundElement }]} />
-                      )}
-                      <View style={styles.flexText}>
-                        <ThemedText numberOfLines={1} style={styles.compactTitle}>
-                          {title ?? ''}
-                        </ThemedText>
-                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                          {artist ?? ''}
-                        </ThemedText>
+            <View style={styles.container}>
+              <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
+                <GestureDetector gesture={Gesture.Race(dismissDrag, trackSwipe)}>
+                  <View style={styles.topArea}>
+                    {/* A pill to pull, or an arrow to press. The pill is the iOS
+                        sheet's own convention and means nothing on Android,
+                        where a full-screen player is closed from a button in the
+                        top bar - so it becomes one there. Both still answer the
+                        downward drag, which is the gesture either way. */}
+                    {MATERIAL ? (
+                      <View style={styles.topBar}>
+                        <Pressable
+                          onPress={onClose}
+                          accessibilityLabel="Close now playing"
+                          android_ripple={RIPPLE}
+                          style={styles.iconButton}>
+                          <SymbolView
+                            name={{
+                              ios: 'chevron.down',
+                              android: 'keyboard_arrow_down',
+                              web: 'keyboard_arrow_down',
+                            }}
+                            size={26}
+                            tintColor={theme.text}
+                            fallback={<ThemedText style={styles.glyphFallback}>⌄</ThemedText>}
+                          />
+                        </Pressable>
                       </View>
-                    </View>
-                  )}
+                    ) : (
+                      <Pressable onPress={onClose} accessibilityLabel="Close now playing" hitSlop={16}>
+                        <View style={[styles.grabber, { backgroundColor: theme.textSecondary }]} />
+                      </Pressable>
+                    )}
 
-                  {showLyrics ? (
-                    <Animated.View
-                      key="lyrics"
-                      style={styles.panel}
-                      entering={FadeIn.duration(240)}
-                      exiting={FadeOut.duration(160)}>
-                      <View style={syncedLines?.length || hasRomaji ? styles.panelPills : undefined}>
-                      {syncedLines?.length ? (
-                        <Pressable
-                          onPress={() => setKaraokeOpen(true)}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel="Open karaoke"
-                          style={({ pressed }) => [
-                            styles.romajiToggle,
-                            { backgroundColor: theme.backgroundSelected },
-                            pressed && styles.pressed,
-                          ]}>
-                          <ThemedText type="small" themeColor="textSecondary">
-                            Karaoke
+                    {compact && (
+                      <View style={styles.compactHeader}>
+                        {thumbArt ? (
+                          <Image source={{ uri: thumbArt }} contentFit="cover" style={styles.compactArt} />
+                        ) : (
+                          <View style={[styles.compactArt, { backgroundColor: theme.backgroundElement }]} />
+                        )}
+                        <View style={styles.flexText}>
+                          <ThemedText numberOfLines={1} style={styles.compactTitle}>
+                            {title ?? ''}
                           </ThemedText>
-                        </Pressable>
-                      ) : null}
-                      {hasRomaji && (
-                        <Pressable
-                          onPress={() => setShowRomaji((shown) => !shown)}
-                          hitSlop={8}
-                          accessibilityRole="switch"
-                          accessibilityState={{ checked: showRomaji }}
-                          accessibilityLabel="Show romaji"
-                          style={({ pressed }) => [
-                            styles.romajiToggle,
-                            {
-                              backgroundColor: showRomaji
-                                ? theme.accent
-                                : theme.backgroundSelected,
-                            },
-                            pressed && styles.pressed,
-                          ]}>
-                          <ThemedText
-                            type="small"
-                            style={{ color: showRomaji ? theme.background : theme.textSecondary }}>
-                            Romaji
+                          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                            {artist ?? ''}
                           </ThemedText>
-                        </Pressable>
-                      )}
-                      {syncedLines?.length && !alreadyEnglish ? (
-                        <Pressable
-                          onPress={onTranslationPress}
-                          hitSlop={8}
-                          accessibilityRole="switch"
-                          accessibilityState={{ checked: showTranslation, busy: translating }}
-                          accessibilityLabel="Show English translation"
-                          style={({ pressed }) => [
-                            styles.romajiToggle,
-                            {
-                              backgroundColor:
-                                showTranslation && !translationFailed
+                        </View>
+                      </View>
+                    )}
+
+                    {showLyrics ? (
+                      <Animated.View
+                        key="lyrics"
+                        style={styles.panel}
+                        entering={FadeIn.duration(240)}
+                        exiting={FadeOut.duration(160)}>
+                        <View style={syncedLines?.length || hasRomaji ? styles.panelPills : undefined}>
+                        {syncedLines?.length ? (
+                          <Pressable
+                            onPress={() => setKaraokeOpen(true)}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open karaoke"
+                            style={({ pressed }) => [
+                              styles.romajiToggle,
+                              { backgroundColor: theme.backgroundSelected },
+                              pressed && styles.pressed,
+                            ]}>
+                            <ThemedText type="small" themeColor="textSecondary">
+                              Karaoke
+                            </ThemedText>
+                          </Pressable>
+                        ) : null}
+                        {hasRomaji && (
+                          <Pressable
+                            onPress={() => setShowRomaji((shown) => !shown)}
+                            hitSlop={8}
+                            accessibilityRole="switch"
+                            accessibilityState={{ checked: showRomaji }}
+                            accessibilityLabel="Show romaji"
+                            style={({ pressed }) => [
+                              styles.romajiToggle,
+                              {
+                                backgroundColor: showRomaji
                                   ? theme.accent
                                   : theme.backgroundSelected,
-                            },
-                            pressed && styles.pressed,
-                          ]}>
-                          <ThemedText
-                            type="small"
-                            style={{
-                              color:
-                                showTranslation && !translationFailed
-                                  ? theme.background
-                                  : theme.textSecondary,
-                            }}>
-                            {translating
-                              ? 'Translating…'
-                              : translationFailed
-                                ? 'Translate again'
-                                : 'English'}
-                          </ThemedText>
-                        </Pressable>
-                      ) : null}
-                      </View>
-                      <ScrollView
-                        ref={lyricsScrollRef}
-                        contentContainerStyle={styles.panelContent}
-                        // The first honest moment to jump: by now every line has
-                        // reported its position and the view knows how far it can
-                        // scroll. Not animated - this is the panel arriving at the
-                        // right place, not the song moving on.
-                        onContentSizeChange={() => {
-                          if (!centreOnOpen.current) return;
-                          if (activeLine < 0 || scrollToLine(activeLine, false)) {
-                            centreOnOpen.current = false;
-                          }
-                        }}
-                        showsVerticalScrollIndicator={false}>
-                        {syncedLines ? (
-                          syncedLines.map((line, index) => (
-                            <Pressable
-                              key={`${line.timeSec}-${index}`}
-                              onLayout={(event) => {
-                                lineOffsets.current[index] = event.nativeEvent.layout.y;
-                              }}
-                              onPress={() => seekTo(line.timeSec).catch(() => {})}
-                              // Held rather than tapped: a tap on a lyric
-                              // already means "play from here", and that is
-                              // the more common of the two by far.
-                              onLongPress={() => {
-                                if (!line.text) return;
-                                tapFeedback();
-                                setLyricCard({
-                                  line: line.text,
-                                  romaji: showRomaji ? line.romaji : undefined,
-                                  title: title ?? 'Unknown',
-                                  artist: artist ?? 'Unknown artist',
-                                  artworkUrl: artworkSource,
-                                  tint: null,
-                                });
-                              }}
-                              style={[
-                                styles.lyricsRow,
-                                index === activeLine ? styles.lyricsLineActive : styles.lyricsLineIdle,
-                              ]}>
-                              <ThemedText style={styles.lyricsLine}>{line.text || '♪'}</ThemedText>
-                              {showRomaji && line.romaji ? (
-                                <ThemedText themeColor="textSecondary" style={styles.lyricsRomaji}>
-                                  {line.romaji}
-                                </ThemedText>
-                              ) : null}
-                              {translatedLines?.[index] ? (
-                                <ThemedText
-                                  themeColor="textSecondary"
-                                  style={[styles.lyricsRomaji, styles.lyricsTranslation]}>
-                                  {translatedLines[index]}
-                                </ThemedText>
-                              ) : null}
-                            </Pressable>
-                          ))
-                        ) : (
-                          <ThemedText style={styles.lyricsPlain}>{lyrics.text}</ThemedText>
-                        )}
-                        {lyrics.source ? (
-                          <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
-                            {lyrics.source}
-                            {syncedLines ? '' : ' · not time-synced'}
-                            {translatedLines ? ' · English by Google Translate' : ''}
-                          </ThemedText>
-                        ) : null}
-                      </ScrollView>
-                    </Animated.View>
-                  ) : showQueue ? (
-                    <Animated.View
-                      key="queue"
-                      style={styles.panel}
-                      entering={FadeIn.duration(240)}
-                      exiting={FadeOut.duration(160)}>
-                      <DraggableTrackList
-                        tracks={queue.tracks}
-                        currentIndex={queue.index}
-                        downloadedIds={downloadedIds}
-                        downloadProgress={downloads.progress}
-                        initialIndex={queue.index}
-                        onPlay={(index) => playQueueIndex(index).catch(() => {})}
-                        // Not offered on the song playing: there is nothing
-                        // sensible for "remove" to mean about the one in the ear.
-                        onShowActions={(track, index) =>
-                          index === queue.index ? undefined : setQueueRow({ track, index })
-                        }
-                        onReorder={reorderQueue}
-                        contentContainerStyle={styles.panelContent}
-                        ListEmptyComponent={
-                          <ThemedText themeColor="textSecondary">Nothing queued</ThemedText>
-                        }
-                      />
-                    </Animated.View>
-                  ) : (
-                    <Animated.View
-                      key="artwork"
-                      style={styles.panel}
-                      entering={FadeIn.duration(240)}
-                      exiting={FadeOut.duration(160)}>
-                      {/* Carries the swipe. Separate from the panel above so the
-                          fade between panels and the swipe are not two animations
-                          fighting over one view. */}
-                      <Animated.View style={[styles.panel, artworkStyle]}>
-                        <Animated.View style={[styles.artworkArea, artScaleStyle]}>
-                          {fullArt ? (
-                            <Image
-                              source={{ uri: fullArt }}
-                              // The list/mini-bar rendition is already on disk, so it
-                              // paints immediately and the full-size image (~400KB) fades
-                              // in over it rather than leaving the screen blank.
-                              placeholder={{ uri: thumbArt }}
-                              placeholderContentFit="cover"
-                              contentFit="cover"
-                              transition={200}
-                              style={[styles.artwork, { width: artSize, height: artSize }]}
-                            />
-                          ) : (
-                            <View
-                              style={[
-                                styles.artwork,
-                                { width: artSize, height: artSize, backgroundColor: theme.backgroundElement },
-                              ]}
-                            />
-                          )}
-                        </Animated.View>
-                        {/* The song's own controls sit with the song: keeping
-                            it, and the menu of everything else that applies to
-                            what is playing. The row below is about the screen -
-                            which panel is showing - which is a different thing. */}
-                        <View style={styles.metaRow}>
-                        <View style={styles.meta}>
-                          <ThemedText style={styles.trackTitle} numberOfLines={1}>
-                            {title ?? 'Nothing playing'}
-                          </ThemedText>
-                          <Pressable
-                            onPress={openArtist}
-                            disabled={!artistId}
-                            accessibilityRole={artistId ? 'link' : 'text'}
-                            accessibilityLabel={artistId ? `Go to ${artist}` : undefined}
-                            hitSlop={8}
-                            style={({ pressed }) => [styles.artistRow, pressed && styles.pressed]}>
+                              },
+                              pressed && styles.pressed,
+                            ]}>
                             <ThemedText
-                              style={styles.trackArtist}
-                              themeColor="accent"
-                              numberOfLines={1}>
-                              {artist ?? ''}
+                              type="small"
+                              style={{ color: showRomaji ? theme.background : theme.textSecondary }}>
+                              Romaji
                             </ThemedText>
-                            {/* Only drawn when there is somewhere to go, so the
-                                name never looks tappable when it isn't. */}
-                            {artistId && (
-                              <SymbolView
-                                name={{
-                                  ios: 'chevron.right',
-                                  android: 'chevron_right',
-                                  web: 'chevron_right',
+                          </Pressable>
+                        )}
+                        {syncedLines?.length && !alreadyEnglish ? (
+                          <Pressable
+                            onPress={onTranslationPress}
+                            hitSlop={8}
+                            accessibilityRole="switch"
+                            accessibilityState={{ checked: showTranslation, busy: translating }}
+                            accessibilityLabel="Show English translation"
+                            style={({ pressed }) => [
+                              styles.romajiToggle,
+                              {
+                                backgroundColor:
+                                  showTranslation && !translationFailed
+                                    ? theme.accent
+                                    : theme.backgroundSelected,
+                              },
+                              pressed && styles.pressed,
+                            ]}>
+                            <ThemedText
+                              type="small"
+                              style={{
+                                color:
+                                  showTranslation && !translationFailed
+                                    ? theme.background
+                                    : theme.textSecondary,
+                              }}>
+                              {translating
+                                ? 'Translating…'
+                                : translationFailed
+                                  ? 'Translate again'
+                                  : 'English'}
+                            </ThemedText>
+                          </Pressable>
+                        ) : null}
+                        </View>
+                        <ScrollView
+                          ref={lyricsScrollRef}
+                          contentContainerStyle={styles.panelContent}
+                          // The first honest moment to jump: by now every line has
+                          // reported its position and the view knows how far it can
+                          // scroll. Not animated - this is the panel arriving at the
+                          // right place, not the song moving on.
+                          onContentSizeChange={() => {
+                            if (!centreOnOpen.current) return;
+                            if (activeLine < 0 || scrollToLine(activeLine, false)) {
+                              centreOnOpen.current = false;
+                            }
+                          }}
+                          showsVerticalScrollIndicator={false}>
+                          {syncedLines ? (
+                            syncedLines.map((line, index) => (
+                              <Pressable
+                                key={`${line.timeSec}-${index}`}
+                                onLayout={(event) => {
+                                  lineOffsets.current[index] = event.nativeEvent.layout.y;
                                 }}
-                                size={18}
-                                tintColor={theme.accent}
-                                fallback={
-                                  <ThemedText style={{ color: theme.accent }}>›</ThemedText>
-                                }
+                                onPress={() => seekTo(line.timeSec).catch(() => {})}
+                                // Held rather than tapped: a tap on a lyric
+                                // already means "play from here", and that is
+                                // the more common of the two by far.
+                                onLongPress={() => {
+                                  if (!line.text) return;
+                                  tapFeedback();
+                                  setLyricCard({
+                                    line: line.text,
+                                    romaji: showRomaji ? line.romaji : undefined,
+                                    title: title ?? 'Unknown',
+                                    artist: artist ?? 'Unknown artist',
+                                    artworkUrl: artworkSource,
+                                    tint: null,
+                                  });
+                                }}
+                                style={[
+                                  styles.lyricsRow,
+                                  index === activeLine ? styles.lyricsLineActive : styles.lyricsLineIdle,
+                                ]}>
+                                <ThemedText style={styles.lyricsLine}>{line.text || '♪'}</ThemedText>
+                                {showRomaji && line.romaji ? (
+                                  <ThemedText themeColor="textSecondary" style={styles.lyricsRomaji}>
+                                    {line.romaji}
+                                  </ThemedText>
+                                ) : null}
+                                {translatedLines?.[index] ? (
+                                  <ThemedText
+                                    themeColor="textSecondary"
+                                    style={[styles.lyricsRomaji, styles.lyricsTranslation]}>
+                                    {translatedLines[index]}
+                                  </ThemedText>
+                                ) : null}
+                              </Pressable>
+                            ))
+                          ) : (
+                            <ThemedText style={styles.lyricsPlain}>{lyrics.text}</ThemedText>
+                          )}
+                          {lyrics.source ? (
+                            <ThemedText type="small" themeColor="textSecondary" style={styles.lyricsSource}>
+                              {lyrics.source}
+                              {syncedLines ? '' : ' · not time-synced'}
+                              {translatedLines ? ' · English by Google Translate' : ''}
+                            </ThemedText>
+                          ) : null}
+                        </ScrollView>
+                      </Animated.View>
+                    ) : showQueue ? (
+                      <Animated.View
+                        key="queue"
+                        style={styles.panel}
+                        entering={FadeIn.duration(240)}
+                        exiting={FadeOut.duration(160)}>
+                        <DraggableTrackList
+                          tracks={queue.tracks}
+                          currentIndex={queue.index}
+                          downloadedIds={downloadedIds}
+                          downloadProgress={downloads.progress}
+                          initialIndex={queue.index}
+                          onPlay={(index) => playQueueIndex(index).catch(() => {})}
+                          // Not offered on the song playing: there is nothing
+                          // sensible for "remove" to mean about the one in the ear.
+                          onShowActions={(track, index) =>
+                            index === queue.index ? undefined : setQueueRow({ track, index })
+                          }
+                          onReorder={reorderQueue}
+                          contentContainerStyle={styles.panelContent}
+                          ListEmptyComponent={
+                            <ThemedText themeColor="textSecondary">Nothing queued</ThemedText>
+                          }
+                        />
+                      </Animated.View>
+                    ) : (
+                      <Animated.View
+                        key="artwork"
+                        style={styles.panel}
+                        entering={FadeIn.duration(240)}
+                        exiting={FadeOut.duration(160)}>
+                        {/* Carries the swipe. Separate from the panel above so the
+                            fade between panels and the swipe are not two animations
+                            fighting over one view. */}
+                        <Animated.View style={[styles.panel, artworkStyle]}>
+                          <Animated.View style={[styles.artworkArea, artScaleStyle]}>
+                            {fullArt ? (
+                              <Image
+                                source={{ uri: fullArt }}
+                                // The list/mini-bar rendition is already on disk, so it
+                                // paints immediately and the full-size image (~400KB) fades
+                                // in over it rather than leaving the screen blank.
+                                placeholder={{ uri: thumbArt }}
+                                placeholderContentFit="cover"
+                                contentFit="cover"
+                                transition={200}
+                                style={[styles.artwork, { width: artSize, height: artSize }]}
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.artwork,
+                                  { width: artSize, height: artSize, backgroundColor: theme.backgroundElement },
+                                ]}
                               />
                             )}
-                          </Pressable>
-                        </View>
+                          </Animated.View>
+                          {/* The song's own controls sit with the song: keeping
+                              it, and the menu of everything else that applies to
+                              what is playing. The row below is about the screen -
+                              which panel is showing - which is a different thing. */}
+                          <View style={styles.metaRow}>
+                          <View style={styles.meta}>
+                            <ThemedText style={styles.trackTitle} numberOfLines={1}>
+                              {title ?? 'Nothing playing'}
+                            </ThemedText>
+                            <Pressable
+                              onPress={openArtist}
+                              disabled={!artistId}
+                              accessibilityRole={artistId ? 'link' : 'text'}
+                              accessibilityLabel={artistId ? `Go to ${artist}` : undefined}
+                              hitSlop={8}
+                              style={({ pressed }) => [styles.artistRow, pressed && styles.pressed]}>
+                              <ThemedText
+                                style={styles.trackArtist}
+                                themeColor="accent"
+                                numberOfLines={1}>
+                                {artist ?? ''}
+                              </ThemedText>
+                              {/* Only drawn when there is somewhere to go, so the
+                                  name never looks tappable when it isn't. */}
+                              {artistId && (
+                                <SymbolView
+                                  name={{
+                                    ios: 'chevron.right',
+                                    android: 'chevron_right',
+                                    web: 'chevron_right',
+                                  }}
+                                  size={18}
+                                  tintColor={theme.accent}
+                                  fallback={
+                                    <ThemedText style={{ color: theme.accent }}>›</ThemedText>
+                                  }
+                                />
+                              )}
+                            </Pressable>
+                          </View>
 
-                        {session ? (
+                          {session ? (
+                            <Pressable
+                              onPress={() => {
+                                if (!queuedTrack) return;
+                                // The heart puts itself back if the write fails,
+                                // which is the whole report a heart needs to make.
+                                toggleLike(queuedTrack, session.user.id).catch(() => {});
+                              }}
+                              disabled={!queuedTrack}
+                              hitSlop={12}
+                              accessibilityLabel={
+                                queuedTrack && liked.has(queuedTrack.videoId)
+                                  ? 'Remove from liked songs'
+                                  : 'Add to liked songs'
+                              }
+                              android_ripple={MATERIAL ? RIPPLE : undefined}
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                              <SymbolView
+                                name={
+                                  queuedTrack && liked.has(queuedTrack.videoId)
+                                    ? { ios: 'heart.fill', android: 'favorite', web: 'favorite' }
+                                    : {
+                                        ios: 'heart',
+                                        android: 'favorite_border',
+                                        web: 'favorite_border',
+                                      }
+                                }
+                                size={26}
+                                tintColor={
+                                  queuedTrack && liked.has(queuedTrack.videoId)
+                                    ? theme.accent
+                                    : theme.textSecondary
+                                }
+                                fallback={
+                                  <ThemedText themeColor="textSecondary">
+                                    {queuedTrack && liked.has(queuedTrack.videoId) ? '♥' : '♡'}
+                                  </ThemedText>
+                                }
+                              />
+                            </Pressable>
+                          ) : null}
+
                           <Pressable
-                            onPress={() => {
-                              if (!queuedTrack) return;
-                              // The heart puts itself back if the write fails,
-                              // which is the whole report a heart needs to make.
-                              toggleLike(queuedTrack, session.user.id).catch(() => {});
-                            }}
+                            onPress={() => setMenuOpen(true)}
                             disabled={!queuedTrack}
                             hitSlop={12}
-                            accessibilityLabel={
-                              queuedTrack && liked.has(queuedTrack.videoId)
-                                ? 'Remove from liked songs'
-                                : 'Add to liked songs'
-                            }
+                            accessibilityLabel="More options"
                             android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                             <SymbolView
-                              name={
-                                queuedTrack && liked.has(queuedTrack.videoId)
-                                  ? { ios: 'heart.fill', android: 'favorite', web: 'favorite' }
-                                  : {
-                                      ios: 'heart',
-                                      android: 'favorite_border',
-                                      web: 'favorite_border',
-                                    }
-                              }
+                              name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
                               size={26}
                               tintColor={
-                                queuedTrack && liked.has(queuedTrack.videoId)
+                                queue.shuffle || queue.sleepAt != null || queue.sleepAfterTrack
                                   ? theme.accent
                                   : theme.textSecondary
                               }
-                              fallback={
-                                <ThemedText themeColor="textSecondary">
-                                  {queuedTrack && liked.has(queuedTrack.videoId) ? '♥' : '♡'}
-                                </ThemedText>
-                              }
+                              fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
                             />
                           </Pressable>
-                        ) : null}
-
-                        <Pressable
-                          onPress={() => setMenuOpen(true)}
-                          disabled={!queuedTrack}
-                          hitSlop={12}
-                          accessibilityLabel="More options"
-                          android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                          <SymbolView
-                            name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                            size={26}
-                            tintColor={
-                              queue.shuffle || queue.sleepAt != null || queue.sleepAfterTrack
-                                ? theme.accent
-                                : theme.textSecondary
-                            }
-                            fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
-                          />
-                        </Pressable>
-                        </View>
+                          </View>
+                        </Animated.View>
                       </Animated.View>
-                    </Animated.View>
-                  )}
-                </View>
-              </GestureDetector>
+                    )}
+                  </View>
+                </GestureDetector>
 
-              <View style={styles.progressBlock}>
-                <Slider
-                  value={duration > 0 ? position / duration : 0}
-                  buffered={duration > 0 ? buffered / duration : 0}
-                  disabled={duration <= 0}
-                  onDrag={setScrubRatio}
-                  onComplete={onSeekComplete}
-                />
-                <View style={styles.timeRow}>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {formatDuration(shownPosition) ?? '0:00'}
-                  </ThemedText>
-                  <Pressable
-                    onPress={() => setShowTotal((current) => !current)}
-                    hitSlop={12}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      showTotal ? 'Song length, show time left' : 'Time left, show song length'
-                    }>
+                <View style={styles.progressBlock}>
+                  <Slider
+                    value={duration > 0 ? position / duration : 0}
+                    buffered={duration > 0 ? buffered / duration : 0}
+                    disabled={duration <= 0}
+                    onDrag={setScrubRatio}
+                    onComplete={onSeekComplete}
+                  />
+                  <View style={styles.timeRow}>
                     <ThemedText type="small" themeColor="textSecondary">
-                      {showTotal
-                        ? (formatDuration(duration) ?? '0:00')
-                        : `-${formatDuration(remaining) ?? '0:00'}`}
+                      {formatDuration(shownPosition) ?? '0:00'}
                     </ThemedText>
+                    <Pressable
+                      onPress={() => setShowTotal((current) => !current)}
+                      hitSlop={12}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        showTotal ? 'Song length, show time left' : 'Time left, show song length'
+                      }>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {showTotal
+                          ? (formatDuration(duration) ?? '0:00')
+                          : `-${formatDuration(remaining) ?? '0:00'}`}
+                      </ThemedText>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <View style={styles.controls}>
+                  <Pressable
+                    onPress={() => skipToPreviousTrack().catch(() => {})}
+                    hitSlop={16}
+                    accessibilityLabel="Previous"
+                    android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+                    style={({ pressed }) => [
+                      MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
+                      !queue.hasPrevious && styles.controlDisabled,
+                      pressed && !MATERIAL && styles.pressed,
+                    ]}>
+                    <SymbolView
+                      // fast_rewind is a scrubbing control, not a track one. The
+                      // bar against the triangles is what says "the song before
+                      // this", and on Android that glyph is skip_previous.
+                      name={{
+                        ios: 'backward.fill',
+                        android: 'skip_previous',
+                        web: 'skip_previous',
+                      }}
+                      size={30}
+                      tintColor={theme.text}
+                      fallback={<ThemedText style={styles.glyphFallback}>⏮</ThemedText>}
+                    />
+                  </Pressable>
+
+                  {/* The one filled control on the screen. Material gives play
+                      its own container and reserves the accent for it, where iOS
+                      draws a bare glyph and lets size carry the emphasis. */}
+                  <Pressable
+                    onPress={() => togglePlayback().catch(() => {})}
+                    hitSlop={16}
+                    accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+                    android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+                    style={({ pressed }) => [
+                      styles.playButton,
+                      MATERIAL && [styles.playButtonFilled, { backgroundColor: theme.accent }],
+                      pressed && !MATERIAL && styles.pressed,
+                    ]}>
+                    {isBusy ? (
+                      <ActivityIndicator color={MATERIAL ? theme.accentText : theme.text} />
+                    ) : (
+                      <SymbolView
+                        name={{
+                          ios: isPlaying ? 'pause.fill' : 'play.fill',
+                          android: isPlaying ? 'pause' : 'play_arrow',
+                          web: isPlaying ? 'pause' : 'play_arrow',
+                        }}
+                        size={MATERIAL ? 36 : 52}
+                        tintColor={MATERIAL ? theme.accentText : theme.text}
+                        fallback={
+                          <ThemedText style={styles.glyphFallback}>{isPlaying ? '❚❚' : '▶'}</ThemedText>
+                        }
+                      />
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => skipToNextTrack().catch(() => {})}
+                    hitSlop={16}
+                    accessibilityLabel="Next"
+                    android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+                    style={({ pressed }) => [
+                      MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
+                      !queue.hasNext && styles.controlDisabled,
+                      pressed && !MATERIAL && styles.pressed,
+                    ]}>
+                    <SymbolView
+                      name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
+                      size={30}
+                      tintColor={theme.text}
+                      fallback={<ThemedText style={styles.glyphFallback}>⏭</ThemedText>}
+                    />
                   </Pressable>
                 </View>
-              </View>
 
-              <View style={styles.controls}>
-                <Pressable
-                  onPress={() => skipToPreviousTrack().catch(() => {})}
-                  hitSlop={16}
-                  accessibilityLabel="Previous"
-                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
-                  style={({ pressed }) => [
-                    MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
-                    !queue.hasPrevious && styles.controlDisabled,
-                    pressed && !MATERIAL && styles.pressed,
-                  ]}>
+                {/* The device's output volume, not a gain on our own player: this is
+                    the same level the hardware buttons and Control Centre move, and
+                    it follows them while the screen is open. */}
+                <View style={styles.volumeRow}>
                   <SymbolView
-                    // fast_rewind is a scrubbing control, not a track one. The
-                    // bar against the triangles is what says "the song before
-                    // this", and on Android that glyph is skip_previous.
-                    name={{
-                      ios: 'backward.fill',
-                      android: 'skip_previous',
-                      web: 'skip_previous',
-                    }}
-                    size={30}
-                    tintColor={theme.text}
-                    fallback={<ThemedText style={styles.glyphFallback}>⏮</ThemedText>}
+                    name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
+                    size={14}
+                    tintColor={theme.textSecondary}
+                    fallback={
+                      <ThemedText type="small" themeColor="textSecondary">
+                        🔈
+                      </ThemedText>
+                    }
                   />
-                </Pressable>
-
-                {/* The one filled control on the screen. Material gives play
-                    its own container and reserves the accent for it, where iOS
-                    draws a bare glyph and lets size carry the emphasis. */}
-                <Pressable
-                  onPress={() => togglePlayback().catch(() => {})}
-                  hitSlop={16}
-                  accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
-                  style={({ pressed }) => [
-                    styles.playButton,
-                    MATERIAL && [styles.playButtonFilled, { backgroundColor: theme.accent }],
-                    pressed && !MATERIAL && styles.pressed,
-                  ]}>
-                  {isBusy ? (
-                    <ActivityIndicator color={MATERIAL ? theme.accentText : theme.text} />
-                  ) : (
-                    <SymbolView
-                      name={{
-                        ios: isPlaying ? 'pause.fill' : 'play.fill',
-                        android: isPlaying ? 'pause' : 'play_arrow',
-                        web: isPlaying ? 'pause' : 'play_arrow',
-                      }}
-                      size={MATERIAL ? 36 : 52}
-                      tintColor={MATERIAL ? theme.accentText : theme.text}
-                      fallback={
-                        <ThemedText style={styles.glyphFallback}>{isPlaying ? '❚❚' : '▶'}</ThemedText>
-                      }
+                  <View style={styles.volumeSlider}>
+                    <Slider
+                      value={volume}
+                      onDrag={onVolumeDrag}
+                      onComplete={commitSystemVolume}
                     />
-                  )}
-                </Pressable>
-
-                <Pressable
-                  onPress={() => skipToNextTrack().catch(() => {})}
-                  hitSlop={16}
-                  accessibilityLabel="Next"
-                  android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
-                  style={({ pressed }) => [
-                    MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
-                    !queue.hasNext && styles.controlDisabled,
-                    pressed && !MATERIAL && styles.pressed,
-                  ]}>
+                  </View>
                   <SymbolView
-                    name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
-                    size={30}
-                    tintColor={theme.text}
-                    fallback={<ThemedText style={styles.glyphFallback}>⏭</ThemedText>}
-                  />
-                </Pressable>
-              </View>
-
-              {/* The device's output volume, not a gain on our own player: this is
-                  the same level the hardware buttons and Control Centre move, and
-                  it follows them while the screen is open. */}
-              <View style={styles.volumeRow}>
-                <SymbolView
-                  name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
-                  size={14}
-                  tintColor={theme.textSecondary}
-                  fallback={
-                    <ThemedText type="small" themeColor="textSecondary">
-                      🔈
-                    </ThemedText>
-                  }
-                />
-                <View style={styles.volumeSlider}>
-                  <Slider
-                    value={volume}
-                    onDrag={onVolumeDrag}
-                    onComplete={commitSystemVolume}
+                    name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
+                    size={14}
+                    tintColor={theme.textSecondary}
+                    fallback={
+                      <ThemedText type="small" themeColor="textSecondary">
+                        🔊
+                      </ThemedText>
+                    }
                   />
                 </View>
-                <SymbolView
-                  name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
-                  size={14}
-                  tintColor={theme.textSecondary}
-                  fallback={
-                    <ThemedText type="small" themeColor="textSecondary">
-                      🔊
-                    </ThemedText>
-                  }
-                />
-              </View>
 
-              {/* Plain glyphs rather than buttons: these switch what the panel above
-                  shows, they don't perform an action. Lyrics only appears when the
-                  track has some - neither source has them for plenty of tracks, and
-                  a dead toggle is worse than no toggle. */}
-              <View style={styles.footerRow}>
-                <Pressable
-                  onPress={() => setAddingToPlaylist(true)}
-                  disabled={!queuedTrack}
-                  hitSlop={16}
-                  accessibilityLabel="Add to a playlist"
-                  android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                  <SymbolView
-                    name={{ ios: 'plus.circle', android: 'playlist_add', web: 'playlist_add' }}
-                    size={28}
-                    tintColor={theme.textSecondary}
-                    fallback={<ThemedText themeColor="textSecondary">＋</ThemedText>}
-                  />
-                </Pressable>
-
-                {lyricsPending ? (
-                  <ActivityIndicator size="small" color={theme.textSecondary} />
-                ) : lyrics ? (
+                {/* Plain glyphs rather than buttons: these switch what the panel above
+                    shows, they don't perform an action. Lyrics only appears when the
+                    track has some - neither source has them for plenty of tracks, and
+                    a dead toggle is worse than no toggle. */}
+                <View style={styles.footerRow}>
                   <Pressable
-                    onPress={() => togglePanel('lyrics')}
+                    onPress={() => setAddingToPlaylist(true)}
+                    disabled={!queuedTrack}
                     hitSlop={16}
-                    accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
+                    accessibilityLabel="Add to a playlist"
                     android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
                     <SymbolView
-                      name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
+                      name={{ ios: 'plus.circle', android: 'playlist_add', web: 'playlist_add' }}
                       size={28}
-                      tintColor={showLyrics ? theme.accent : theme.textSecondary}
+                      tintColor={theme.textSecondary}
+                      fallback={<ThemedText themeColor="textSecondary">＋</ThemedText>}
+                    />
+                  </Pressable>
+
+                  {lyricsPending ? (
+                    <ActivityIndicator size="small" color={theme.textSecondary} />
+                  ) : lyrics ? (
+                    <Pressable
+                      onPress={() => togglePanel('lyrics')}
+                      hitSlop={16}
+                      accessibilityLabel={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
+                      android_ripple={MATERIAL ? RIPPLE : undefined}
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                      <SymbolView
+                        name={{ ios: 'quote.bubble.fill', android: 'lyrics', web: 'lyrics' }}
+                        size={28}
+                        tintColor={showLyrics ? theme.accent : theme.textSecondary}
+                        fallback={
+                          <ThemedText style={{ color: showLyrics ? theme.accent : theme.textSecondary }}>
+                            ❝
+                          </ThemedText>
+                        }
+                      />
+                    </Pressable>
+                  ) : null}
+
+                  {/* Off, then the whole queue, then this one track. Titled with
+                      what it is rather than what it will do, since the glyph
+                      already says the state. */}
+                  <Pressable
+                    onPress={cycleRepeat}
+                    hitSlop={16}
+                    accessibilityLabel={
+                      queue.repeat === 'one'
+                        ? 'Repeating this song'
+                        : queue.repeat === 'queue'
+                          ? 'Repeating the queue'
+                          : 'Repeat off'
+                    }
+                    android_ripple={MATERIAL ? RIPPLE : undefined}
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                    <SymbolView
+                      name={
+                        queue.repeat === 'one'
+                          ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
+                          : { ios: 'repeat', android: 'repeat', web: 'repeat' }
+                      }
+                      size={28}
+                      tintColor={queue.repeat === 'off' ? theme.textSecondary : theme.accent}
                       fallback={
-                        <ThemedText style={{ color: showLyrics ? theme.accent : theme.textSecondary }}>
-                          ❝
+                        <ThemedText
+                          style={{
+                            color: queue.repeat === 'off' ? theme.textSecondary : theme.accent,
+                          }}>
+                          {queue.repeat === 'one' ? '↻1' : '↻'}
                         </ThemedText>
                       }
                     />
                   </Pressable>
-                ) : null}
 
-                {/* Off, then the whole queue, then this one track. Titled with
-                    what it is rather than what it will do, since the glyph
-                    already says the state. */}
-                <Pressable
-                  onPress={cycleRepeat}
-                  hitSlop={16}
-                  accessibilityLabel={
-                    queue.repeat === 'one'
-                      ? 'Repeating this song'
-                      : queue.repeat === 'queue'
-                        ? 'Repeating the queue'
-                        : 'Repeat off'
-                  }
-                  android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                  <SymbolView
-                    name={
-                      queue.repeat === 'one'
-                        ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
-                        : { ios: 'repeat', android: 'repeat', web: 'repeat' }
-                    }
-                    size={28}
-                    tintColor={queue.repeat === 'off' ? theme.textSecondary : theme.accent}
-                    fallback={
-                      <ThemedText
-                        style={{
-                          color: queue.repeat === 'off' ? theme.textSecondary : theme.accent,
-                        }}>
-                        {queue.repeat === 'one' ? '↻1' : '↻'}
-                      </ThemedText>
-                    }
-                  />
-                </Pressable>
-
-                <Pressable
-                  onPress={() => togglePanel('queue')}
-                  hitSlop={16}
-                  accessibilityLabel={showQueue ? 'Hide queue' : 'Show queue'}
-                  android_ripple={MATERIAL ? RIPPLE : undefined}
-                  style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                  <SymbolView
-                    name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
-                    size={28}
-                    tintColor={showQueue ? theme.accent : theme.textSecondary}
-                    fallback={
-                      <ThemedText style={{ color: showQueue ? theme.accent : theme.textSecondary }}>
-                        ☰
-                      </ThemedText>
-                    }
-                  />
-                </Pressable>
-              </View>
-
-              {errorMessage && (
-                <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
-                  <ThemedText type="small" style={{ color: theme.danger }}>
-                    {errorMessage}
-                  </ThemedText>
+                  <Pressable
+                    onPress={() => togglePanel('queue')}
+                    hitSlop={16}
+                    accessibilityLabel={showQueue ? 'Hide queue' : 'Show queue'}
+                    android_ripple={MATERIAL ? RIPPLE : undefined}
+                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                    <SymbolView
+                      name={{ ios: 'list.bullet', android: 'queue_music', web: 'queue_music' }}
+                      size={28}
+                      tintColor={showQueue ? theme.accent : theme.textSecondary}
+                      fallback={
+                        <ThemedText style={{ color: showQueue ? theme.accent : theme.textSecondary }}>
+                          ☰
+                        </ThemedText>
+                      }
+                    />
+                  </Pressable>
                 </View>
-              )}
-            </SafeAreaView>
-          </Animated.View>
 
-          <LyricCardSheet request={lyricCard} onClose={() => setLyricCard(null)} />
+                {errorMessage && (
+                  <View style={[styles.errorBanner, { backgroundColor: theme.danger + '1A' }]}>
+                    <ThemedText type="small" style={{ color: theme.danger }}>
+                      {errorMessage}
+                    </ThemedText>
+                  </View>
+                )}
+              </SafeAreaView>
+            </View>
 
-          <KaraokeSheet
-            request={
-              karaokeOpen && syncedLines?.length
-                ? {
-                    lines: syncedLines,
-                    title: title ?? '',
-                    artist: artist ?? '',
-                    artworkUrl: artworkSource,
-                    durationSec: duration || trackDuration,
-                    showRomaji,
-                    translations: translatedLines,
-                  }
-                : null
-            }
-            onClose={() => setKaraokeOpen(false)}
-          />
+            <LyricCardSheet request={lyricCard} onClose={() => setLyricCard(null)} />
 
-          <SongCardSheet
-            request={
-              songCardOpen && queuedTrack
-                ? {
-                    videoId: queuedTrack.videoId,
-                    title: title ?? queuedTrack.title,
-                    artist: artist ?? queuedTrack.artist,
-                    artworkUrl: artworkSource,
-                  }
-                : null
-            }
-            onClose={() => setSongCardOpen(false)}
-          />
+            <KaraokeSheet
+              request={
+                karaokeOpen && syncedLines?.length
+                  ? {
+                      lines: syncedLines,
+                      title: title ?? '',
+                      artist: artist ?? '',
+                      artworkUrl: artworkSource,
+                      durationSec: duration || trackDuration,
+                      showRomaji,
+                      translations: translatedLines,
+                    }
+                  : null
+              }
+              onClose={() => setKaraokeOpen(false)}
+            />
 
-          {/* The same panel the song rows use, so a menu is a menu wherever it
-              is opened from. What is in it differs: these apply to playback
-              rather than to a row in a list. */}
-          <TrackActionsSheet
-            track={menuOpen ? queuedTrack : null}
-            actions={playerActions}
-            onClose={() => setMenuOpen(false)}
-          />
+            <SongCardSheet
+              request={
+                songCardOpen && queuedTrack
+                  ? {
+                      videoId: queuedTrack.videoId,
+                      title: title ?? queuedTrack.title,
+                      artist: artist ?? queuedTrack.artist,
+                      artworkUrl: artworkSource,
+                    }
+                  : null
+              }
+              onClose={() => setSongCardOpen(false)}
+            />
 
-          <TrackActionsSheet
-            track={queueRow?.track ?? null}
-            actions={queueActions}
-            onClose={() => setQueueRow(null)}
-          />
+            {/* The same panel the song rows use, so a menu is a menu wherever it
+                is opened from. What is in it differs: these apply to playback
+                rather than to a row in a list. */}
+            <TrackActionsSheet
+              track={menuOpen ? queuedTrack : null}
+              actions={playerActions}
+              onClose={() => setMenuOpen(false)}
+            />
 
-          <SleepTimerSheet visible={sleepOpen} onClose={() => setSleepOpen(false)} />
+            <TrackActionsSheet
+              track={queueRow?.track ?? null}
+              actions={queueActions}
+              onClose={() => setQueueRow(null)}
+            />
 
-          <AddToPlaylistSheet
-            visible={addingToPlaylist}
-            onClose={() => setAddingToPlaylist(false)}
-            track={queuedTrack}
-          />
-        </ThemedView>
+            <SleepTimerSheet visible={sleepOpen} onClose={() => setSleepOpen(false)} />
+
+            <AddToPlaylistSheet
+              visible={addingToPlaylist}
+              onClose={() => setAddingToPlaylist(false)}
+              track={queuedTrack}
+            />
+          </ThemedView>
+        </Animated.View>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -1356,6 +1382,12 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  sheet: {
+    overflow: 'hidden',
+  },
+  scrim: {
+    backgroundColor: '#000',
   },
   safeArea: {
     flex: 1,
