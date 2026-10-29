@@ -27,3 +27,5 @@ export type {
   StreamResolution,
 } from './innertube/music';
 export type { Lyrics, SyncedLine } from './lyrics';
+export { cachedExplore, getExplore, getMoodPage } from './innertube/explore';
+export type { ExplorePage, ExploreShelf, MoodCategory, MoodSection } from './innertube/explore';

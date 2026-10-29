@@ -55,6 +55,15 @@ export default function AppTabs() {
           )}
         </NativeTabs.Trigger>
 
+        <NativeTabs.Trigger name="explore">
+          <NativeTabs.Trigger.Label>Explore</NativeTabs.Trigger.Label>
+          {IOS ? (
+            <NativeTabs.Trigger.Icon sf={{ default: 'safari', selected: 'safari.fill' }} />
+          ) : (
+            <NativeTabs.Trigger.Icon src={require('@/assets/images/tabIcons/explore.png')} />
+          )}
+        </NativeTabs.Trigger>
+
         <NativeTabs.Trigger name="library">
           <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
           {IOS ? (
