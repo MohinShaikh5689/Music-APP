@@ -1467,7 +1467,7 @@ function QueueToggle({
       ]}>
       <SymbolView
         name={symbol}
-        size={16}
+        size={21}
         tintColor={tint}
         fallback={<ThemedText style={{ color: tint }}>{fallback}</ThemedText>}
       />
@@ -1479,29 +1479,28 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  // The title on its own line, the toggles as a row of wide buttons beneath
+  // it, as Apple Music lays out its queue.
   queueHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingTop: Spacing.three,
+    gap: Spacing.two + 2,
   },
   queueTitle: {
-    fontSize: 17,
-    lineHeight: 22,
+    fontSize: 20,
+    lineHeight: 25,
     fontWeight: '700',
   },
   queueToggles: {
     flexDirection: 'row',
-    gap: Spacing.two,
+    gap: Spacing.two + 2,
   },
   queueToggle: {
-    width: 44,
-    height: 30,
-    borderRadius: 15,
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Glyph on top, the device's name underneath.
   routeButton: {
     alignItems: 'center',
     gap: 2,
