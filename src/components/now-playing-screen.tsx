@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
+  StatusBar,
   Platform,
   Pressable,
   ScrollView,
@@ -41,7 +42,9 @@ import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { averageArtworkColor } from '@/lib/artwork-color';
+import { playerPalette } from '@/lib/player-palette';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { formatDuration } from '@/lib/format-duration';
 import { tapFeedback } from '@/lib/haptics';
@@ -181,7 +184,47 @@ export function NowPlayingScreen({ visible, onClose }: NowPlayingScreenProps) {
   }, [visible]);
 
   if (!present) return null;
-  return <PlayerSheet visible={visible} onClose={onClose} />;
+  return <CoverThemedPlayer visible={visible} onClose={onClose} />;
+}
+
+/** Cover colours already read, so going back to a song is instant. */
+const coverColours = new Map<string, string | null>();
+
+/**
+ * The player in its cover's colours. The colour is read from the small
+ * rendition the mini player has already loaded, and the last cover's colour
+ * stays until the new one is in, so a track change shades over rather than
+ * flashing through a fallback.
+ */
+function CoverThemedPlayer({ visible, onClose }: NowPlayingScreenProps) {
+  const track = useActiveTrack();
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  const source =
+    (track?.artwork as string | undefined) ?? queue.tracks[queue.index]?.thumbnailUrl;
+  const art = artworkUrl(source, THUMB_ART_PX);
+  const [colour, setColour] = useState<string | null>(() =>
+    art ? (coverColours.get(art) ?? null) : null
+  );
+
+  useEffect(() => {
+    if (!art) return;
+    let cancelled = false;
+    const known = coverColours.get(art);
+    (known !== undefined ? Promise.resolve(known) : averageArtworkColor(art)).then((next) => {
+      coverColours.set(art, next);
+      if (!cancelled && next) setColour(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [art]);
+
+  const palette = useMemo(() => playerPalette(colour), [colour]);
+  return (
+    <ThemeOverride value={palette}>
+      <PlayerSheet visible={visible} onClose={onClose} />
+    </ThemeOverride>
+  );
 }
 
 function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
@@ -712,6 +755,9 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
       {/* Gesture handler does not reach into a Modal's own view hierarchy from
           the root of the app, so the sheet needs its own root. */}
       <GestureHandlerRootView style={styles.container}>
+        {/* White status bar over the cover's dark colour, whatever the app's
+            own light or dark setting; popped again when the player closes. */}
+        <StatusBar barStyle="light-content" animated />
         <Animated.View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}
