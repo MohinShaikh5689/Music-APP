@@ -2,7 +2,11 @@
   "expo": {
     "name": "Tactus",
     "slug": "tactus",
-    "version": "1.0.0",
+    "owner": "mohin.shaikh",
+    "version": "1.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "tactus",
@@ -14,7 +18,8 @@
           "audio"
         ],
         "MusicHapticsSupported": true
-      }
+      },
+      "buildNumber": "2"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +29,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.mohin.tactus"
+      "package": "com.mohin.tactus",
+      "versionCode": 2
     },
     "web": {
       "output": "static",
@@ -42,11 +48,20 @@
         }
       ],
       "react-native-quick-crypto",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-updates"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     }
   }
 }
