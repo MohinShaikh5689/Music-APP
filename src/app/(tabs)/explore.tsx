@@ -15,6 +15,7 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { MoodCard } from '@/components/mood-card';
 import { OfflineBanner } from '@/components/offline-banner';
 import { SkeletonShelves } from '@/components/skeleton';
+import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -114,7 +115,10 @@ export default function ExploreScreen() {
           contentContainerStyle={{ paddingBottom: listBottomPadding }}
           ListHeaderComponent={
             <View style={styles.header}>
-              <ThemedText style={styles.title}>Explore</ThemedText>
+              <View style={styles.titleRow}>
+                <ThemedText style={styles.title}>Explore</ThemedText>
+                <ProfileButton />
+              </View>
               <OfflineBanner />
               <ErrorBanner message={actions.error ?? loadError} onRetry={loadError ? refresh : undefined} />
             </View>
@@ -163,6 +167,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: GUTTER,
     paddingTop: Spacing.two,
     gap: Spacing.two,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   title: {
     fontSize: 32,

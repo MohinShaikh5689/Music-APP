@@ -55,7 +55,7 @@ export default function YouScreen() {
   const theme = useTheme();
   const { session, signOut } = useAuth();
   const downloads = useDownloads();
-  const listBottomPadding = useListBottomPadding();
+  const listBottomPadding = useListBottomPadding(false);
   const stats = useSyncExternalStore(subscribeToStats, getStatsSnapshot, getStatsSnapshot);
   const haptics = useSyncExternalStore(subscribeToHaptics, getHapticsState, getHapticsState);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
@@ -102,7 +102,22 @@ export default function YouScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-          <ThemedText style={styles.title}>You</ThemedText>
+          {/* Opened from the picture in the top corner of the tabs, as
+              Apple Music's account page is, so it closes the same way. */}
+          <View style={styles.titleRow}>
+            <ThemedText style={styles.title}>You</ThemedText>
+            <Pressable
+              onPress={() => router.back()}
+              hitSlop={12}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.done,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText type="smallBold">Done</ThemedText>
+            </Pressable>
+          </View>
           {session?.user.email ? (
             <ThemedText type="small" themeColor="textSecondary">
               {session.user.email}
@@ -306,7 +321,7 @@ export default function YouScreen() {
         </ScrollView>
       </SafeAreaView>
 
-      <MiniPlayer />
+      <MiniPlayer hasTabBar={false} />
     </ThemedView>
   );
 }
@@ -363,6 +378,16 @@ function size(bytes: number): string {
 }
 
 const styles = StyleSheet.create({
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  done: {
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
   container: {
     flex: 1,
   },

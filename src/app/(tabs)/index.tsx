@@ -18,6 +18,7 @@ import { OfflineBanner } from '@/components/offline-banner';
 import { PressableScale } from '@/components/pressable-scale';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonShelves } from '@/components/skeleton';
+import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -33,7 +34,6 @@ import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib
 import {
   getArtist,
   getHomeFeed,
-  getYouTubePlaylistTracks,
   type ArtistSummary,
   type HomeItem,
   type HomeShelf,
@@ -237,36 +237,20 @@ export default function HomeScreen() {
   // A card on a YouTube shelf is a whole album or playlist, so opening one
   // means fetching its songs and playing them - there is no screen worth
   // putting in between.
-  const openShelfItem = useCallback(
-    async (item: HomeItem) => {
-      // An album has a running order worth seeing, and a screen of its own to
-      // see it on. A YouTube playlist is a mix with nothing to read, so it
-      // still just plays.
-      if (item.kind === 'album') {
-        router.push({
-          pathname: '/album/[id]',
-          params: {
-            id: item.id,
-            title: item.title,
-            subtitle: item.subtitle ?? '',
-            thumbnailUrl: item.thumbnailUrl ?? '',
-          },
-        });
-        return;
-      }
-      setOpeningId(item.id);
-      setError(null);
-      try {
-        const tracks = await getYouTubePlaylistTracks(item.id);
-        if (!tracks.length) throw new Error('Nothing to play here');
-        await play(tracks, 0, item.id);
-      } catch (err) {
-        setError(friendlyError(err, 'Could not open that'));
-        setOpeningId(null);
-      }
-    },
-    [play]
-  );
+  // Albums and YouTube's playlists both open a page of their songs, to play
+  // from the top, shuffle, or pick one - rather than starting on a tap.
+  const openShelfItem = useCallback((item: HomeItem) => {
+    router.push({
+      pathname: '/album/[id]',
+      params: {
+        id: item.id,
+        kind: item.kind,
+        title: item.title,
+        subtitle: item.subtitle ?? '',
+        thumbnailUrl: item.thumbnailUrl ?? '',
+      },
+    });
+  }, []);
 
   const artCard = (
     key: string,
@@ -322,16 +306,19 @@ export default function HomeScreen() {
     <>
       <View style={styles.titleRow}>
         <ThemedText style={styles.title}>Home</ThemedText>
-        {session && favourites.length ? (
-          <Pressable
-            onPress={() => setPicking(true)}
-            hitSlop={10}
-            style={({ pressed }) => pressed && styles.pressed}>
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Artists
-            </ThemedText>
-          </Pressable>
-        ) : null}
+        <View style={styles.titleActions}>
+          {session && favourites.length ? (
+            <Pressable
+              onPress={() => setPicking(true)}
+              hitSlop={10}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                Artists
+              </ThemedText>
+            </Pressable>
+          ) : null}
+          <ProfileButton />
+        </View>
       </View>
 
       <OfflineBanner />
@@ -551,6 +538,11 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
+  },
+  titleActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
   },
   titleRow: {
     flexDirection: 'row',

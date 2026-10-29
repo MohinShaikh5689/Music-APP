@@ -17,10 +17,10 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { ThemeOverride, useTheme } from '@/hooks/use-theme';
 import { pagePalette } from '@/lib/player-palette';
 import { friendlyError } from '@/lib/friendly-error';
-import { artworkUrl, FULL_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
+import { artworkUrl, FULL_ART_PX, THUMB_ART_PX, TINT_SAMPLE_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { formatDuration } from '@/lib/format-duration';
-import { getAlbumTracks, type TrackSummary } from '@/lib/music';
+import { getAlbumTracks, getYouTubePlaylistTracks, type TrackSummary } from '@/lib/music';
 import { openTrackArtist } from '@/lib/open-artist';
 import { shareTrack } from '@/lib/share';
 import { addToQueue, playNext, playTrack } from '@/lib/player';
@@ -47,8 +47,14 @@ export default function AlbumPage() {
     title?: string;
     subtitle?: string;
     thumbnailUrl?: string;
+    /** 'playlist' for one of YouTube's own playlists, which opens here too. */
+    kind?: 'album' | 'playlist';
   }>();
   const albumId = params.id;
+  // A community or chart playlist is laid out like an album - cover, play,
+  // shuffle, the songs - but its songs come from many records, so each row
+  // shows its own cover rather than a track number.
+  const isPlaylist = params.kind === 'playlist';
   const [loaded, setLoaded] = useState<{ id: string; tracks: TrackSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Bumped by Retry, which is what the fetch below hangs off. */
@@ -72,7 +78,10 @@ export default function AlbumPage() {
 
   useEffect(() => {
     let cancelled = false;
-    getAlbumTracks(albumId, { artist: params.subtitle, thumbnailUrl: params.thumbnailUrl })
+    (isPlaylist
+      ? getYouTubePlaylistTracks(albumId)
+      : getAlbumTracks(albumId, { artist: params.subtitle, thumbnailUrl: params.thumbnailUrl })
+    )
       .then((result) => {
         if (cancelled) return;
         setLoaded({ id: albumId, tracks: result });
@@ -81,12 +90,12 @@ export default function AlbumPage() {
       .catch((err) => {
         if (cancelled) return;
         setLoaded({ id: albumId, tracks: [] });
-        setError(friendlyError(err, 'Could not open that album'));
+        setError(friendlyError(err, isPlaylist ? 'Could not open that playlist' : 'Could not open that album'));
       });
     return () => {
       cancelled = true;
     };
-  }, [albumId, params.subtitle, params.thumbnailUrl, reloadToken]);
+  }, [albumId, isPlaylist, params.subtitle, params.thumbnailUrl, reloadToken]);
 
   // Back to the loading state first, so the retry is visibly happening.
   const retry = useCallback(() => {
@@ -188,7 +197,7 @@ export default function AlbumPage() {
           style={[styles.cover, { backgroundColor: theme.backgroundElement }]}
         />
         <ThemedText style={styles.title} numberOfLines={2}>
-          {params.title ?? 'Album'}
+          {params.title ?? (isPlaylist ? 'Playlist' : 'Album')}
         </ThemedText>
         {params.subtitle ? (
           <ThemedText themeColor="textSecondary" numberOfLines={1}>
@@ -245,7 +254,7 @@ export default function AlbumPage() {
               for (const track of tracks ?? []) await addToQueue(track);
             }}
             disabled={!tracks?.length}
-            accessibilityLabel="Add the album to the queue"
+            accessibilityLabel={isPlaylist ? 'Add the playlist to the queue' : 'Add the album to the queue'}
             style={({ pressed }) => [
               styles.circle,
               { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
@@ -269,11 +278,21 @@ export default function AlbumPage() {
               onPress={() => playFrom(tracks, index)}
               onLongPress={() => setActionsFor(track)}
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-              {/* Numbered rather than covered: every song here shares one
-                  cover, so a column of the same thumbnail says nothing. */}
-              <ThemedText type="small" themeColor="textSecondary" style={styles.rowNumber}>
-                {index + 1}
-              </ThemedText>
+              {/* Numbered on an album, where every song shares one cover and
+                  a column of the same thumbnail says nothing; covered on a
+                  playlist, where each song brings its own. */}
+              {isPlaylist ? (
+                <Image
+                  transition={180}
+                  source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+                  contentFit="cover"
+                  style={[styles.rowArt, { backgroundColor: theme.backgroundElement }]}
+                />
+              ) : (
+                <ThemedText type="small" themeColor="textSecondary" style={styles.rowNumber}>
+                  {index + 1}
+                </ThemedText>
+              )}
               <View style={styles.rowText}>
                 <ThemedText numberOfLines={1} style={styles.rowTitle}>
                   {track.title}
@@ -336,6 +355,11 @@ export default function AlbumPage() {
 }
 
 const styles = StyleSheet.create({
+  rowArt: {
+    width: 44,
+    height: 44,
+    borderRadius: Spacing.one + 2,
+  },
   container: {
     flex: 1,
   },

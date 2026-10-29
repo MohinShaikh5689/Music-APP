@@ -11,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
@@ -21,6 +21,7 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
+import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -266,86 +267,15 @@ export default function SearchScreen() {
   // the list runs to the bottom of the screen and scrolls behind them, and
   // only its *content* is padded so the last row can still be scrolled up.
   const listBottomPadding = useListBottomPadding();
+  const insets = useSafeAreaInsets();
+  /** The fixed header's height, which the lists start below. */
+  const [headerHeight, setHeaderHeight] = useState(180);
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <ThemedText style={styles.title}>Search</ThemedText>
-
-        <GlassSurface style={styles.searchBar}>
-          <SymbolView
-            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={17}
-            tintColor={theme.textSecondary}
-            fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
-          />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => runSearch()}
-            placeholder="Songs, artists"
-            placeholderTextColor={theme.textSecondary}
-            returnKeyType="search"
-            clearButtonMode="never"
-            style={[styles.input, { color: theme.text }]}
-          />
-          {loading ? (
-            <ActivityIndicator size="small" color={theme.textSecondary} />
-          ) : query.length > 0 ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
-              <SymbolView
-                name={{
-                  ios: 'xmark.circle.fill',
-                  android: 'cancel',
-                  web: 'cancel',
-                }}
-                size={17}
-                tintColor={theme.textSecondary}
-                fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
-              />
-            </Pressable>
-          ) : null}
-        </GlassSurface>
-
-        <OfflineBanner />
-
-        <ErrorBanner
-          message={displayedError}
-          // Only a search that failed can be tried again from here; a song that
-          // did not play is retried by playing it.
-          onRetry={error && !playbackErrorMessage && typed ? () => runSearch() : undefined}
-        />
-
-        {/* One pill rather than two chips. These are two states of one
-            choice, not two separate things to switch on, and a single track
-            with the answer sitting inside it says that where a pair of
-            buttons with a gap between them does not. */}
-        <GlassSurface style={styles.scopePill}>
-          <View style={styles.scopeTrack}>
-            {SCOPES.map((option) => {
-              const selected = option.key === scope;
-              return (
-                <Pressable
-                  key={option.key}
-                  onPress={() => onSelectScope(option.key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.scopeSegment,
-                    selected && { backgroundColor: theme.accent },
-                    pressed && styles.pressed,
-                  ]}>
-                  <ThemedText
-                    type="smallBold"
-                    style={{ color: selected ? theme.accentText : theme.text }}>
-                    {option.label}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
-        </GlassSurface>
-
+      {/* No top edge here: the fixed header below takes the status bar's
+          height itself, and the lists start under the header. */}
+      <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
         {/* An empty field is someone about to search, and most searches are
             ones made before - so that is when the last few are offered. */}
         {suggestions.length ? (
@@ -353,7 +283,8 @@ export default function SearchScreen() {
             data={suggestions}
             keyExtractor={(item) => item}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             renderItem={({ item }) => (
               <Pressable
@@ -390,7 +321,8 @@ export default function SearchScreen() {
             data={recent}
             keyExtractor={(item) => item}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <View style={styles.recentHeader}>
@@ -441,7 +373,8 @@ export default function SearchScreen() {
             data={artists}
             keyExtractor={(item) => item.id}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={() => (
               <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
@@ -480,7 +413,8 @@ export default function SearchScreen() {
             data={results}
             keyExtractor={(item) => item.videoId}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={() => (
               <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
@@ -553,6 +487,92 @@ export default function SearchScreen() {
             }}
           />
         )}
+        {/* Over the list rather than above it. iOS shrinks the tab bar as
+            the page scrolls only when a scroll view is the first thing in
+            it; with the field above the list it never saw one. Fixed, so
+            the field keeps the keyboard as the results change beneath it. */}
+        <View
+          onLayout={(event) => setHeaderHeight(Math.round(event.nativeEvent.layout.height))}
+          style={[styles.fixedHeader, { paddingTop: insets.top, backgroundColor: theme.background }]}>
+          <View style={styles.titleRow}>
+            <ThemedText style={styles.title}>Search</ThemedText>
+            <ProfileButton />
+          </View>
+
+          <GlassSurface style={styles.searchBar}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={17}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
+            />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              onSubmitEditing={() => runSearch()}
+              placeholder="Songs, artists"
+              placeholderTextColor={theme.textSecondary}
+              returnKeyType="search"
+              clearButtonMode="never"
+              style={[styles.input, { color: theme.text }]}
+            />
+            {loading ? (
+              <ActivityIndicator size="small" color={theme.textSecondary} />
+            ) : query.length > 0 ? (
+              <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+                <SymbolView
+                  name={{
+                    ios: 'xmark.circle.fill',
+                    android: 'cancel',
+                    web: 'cancel',
+                  }}
+                  size={17}
+                  tintColor={theme.textSecondary}
+                  fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
+                />
+              </Pressable>
+            ) : null}
+          </GlassSurface>
+
+          <OfflineBanner />
+
+          <ErrorBanner
+            message={displayedError}
+            // Only a search that failed can be tried again from here; a song that
+            // did not play is retried by playing it.
+            onRetry={error && !playbackErrorMessage && typed ? () => runSearch() : undefined}
+          />
+
+          {/* One pill rather than two chips. These are two states of one
+              choice, not two separate things to switch on, and a single track
+              with the answer sitting inside it says that where a pair of
+              buttons with a gap between them does not. */}
+          <GlassSurface style={styles.scopePill}>
+            <View style={styles.scopeTrack}>
+              {SCOPES.map((option) => {
+                const selected = option.key === scope;
+                return (
+                  <Pressable
+                    key={option.key}
+                    onPress={() => onSelectScope(option.key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={({ pressed }) => [
+                      styles.scopeSegment,
+                      selected && { backgroundColor: theme.accent },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ThemedText
+                      type="smallBold"
+                      style={{ color: selected ? theme.accentText : theme.text }}>
+                      {option.label}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GlassSurface>
+        </View>
       </SafeAreaView>
 
       <TrackActionsSheet
@@ -573,6 +593,20 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  fixedHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   container: {
     flex: 1,
   },

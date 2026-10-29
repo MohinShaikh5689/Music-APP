@@ -10,7 +10,6 @@ import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
 import { friendlyError } from '@/lib/friendly-error';
 import {
-  getYouTubePlaylistTracks,
   type ArtistSummary,
   type ExploreShelf,
   type HomeItem,
@@ -47,33 +46,20 @@ export function useShelfActions() {
     }
   }, []);
 
-  const openCard = useCallback(
-    async (item: HomeItem) => {
-      if (item.kind === 'album') {
-        router.push({
-          pathname: '/album/[id]',
-          params: {
-            id: item.id,
-            title: item.title,
-            subtitle: item.subtitle ?? '',
-            thumbnailUrl: item.thumbnailUrl ?? '',
-          },
-        });
-        return;
-      }
-      setOpeningId(item.id);
-      setError(null);
-      try {
-        const tracks = await getYouTubePlaylistTracks(item.id);
-        if (!tracks.length) throw new Error('Nothing to play here');
-        await playSongs(tracks, 0, item.id);
-      } catch (err) {
-        setError(friendlyError(err, 'Could not open that'));
-        setOpeningId(null);
-      }
-    },
-    [playSongs]
-  );
+  // Albums and playlists both open a page of their songs; nothing starts
+  // playing until a song or Play is tapped there.
+  const openCard = useCallback((item: HomeItem) => {
+    router.push({
+      pathname: '/album/[id]',
+      params: {
+        id: item.id,
+        kind: item.kind,
+        title: item.title,
+        subtitle: item.subtitle ?? '',
+        thumbnailUrl: item.thumbnailUrl ?? '',
+      },
+    });
+  }, []);
 
   const openArtist = useCallback((artist: ArtistSummary) => {
     router.push({

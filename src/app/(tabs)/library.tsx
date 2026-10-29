@@ -19,6 +19,7 @@ import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
 import { ProgressRing } from '@/components/progress-ring';
+import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -107,49 +108,6 @@ export default function LibraryScreen() {
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <View style={styles.header}>
-          <ThemedText style={styles.title}>Library</ThemedText>
-
-          <View style={styles.headerButtons}>
-            <GlassSurface style={styles.circle}>
-              <Pressable
-                onPress={() => {
-                  setName('');
-                  setNaming(true);
-                }}
-                hitSlop={10}
-                accessibilityLabel="New playlist"
-                style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
-                <SymbolView
-                  name={{ ios: 'plus', android: 'add', web: 'add' }}
-                  size={20}
-                  tintColor={theme.text}
-                  fallback={<ThemedText>+</ThemedText>}
-                />
-              </Pressable>
-            </GlassSurface>
-
-            {/* Everything that is not making a playlist lives behind this:
-                importing one, and signing out. */}
-            <GlassSurface style={styles.circle}>
-              <Pressable
-                onPress={() => setMenuOpen(true)}
-                hitSlop={10}
-                accessibilityLabel="More"
-                style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
-                <SymbolView
-                  name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                  size={20}
-                  tintColor={theme.text}
-                  fallback={<ThemedText>···</ThemedText>}
-                />
-              </Pressable>
-            </GlassSurface>
-          </View>
-        </View>
-
-        <ErrorBanner message={error} onRetry={refresh} />
-
         <FlatList
           data={playlists ?? []}
           keyExtractor={(item) => item.id}
@@ -158,6 +116,55 @@ export default function LibraryScreen() {
           refreshing={refreshing}
           onRefresh={refresh}
           keyboardShouldPersistTaps="handled"
+          // In the list rather than above it: iOS only shrinks the tab bar on
+          // scroll when a scroll view is the first thing on the page.
+          ListHeaderComponent={
+            <>
+            <View style={styles.header}>
+              <ThemedText style={styles.title}>Library</ThemedText>
+
+              <View style={styles.headerButtons}>
+                <GlassSurface style={styles.circle}>
+                  <Pressable
+                    onPress={() => {
+                      setName('');
+                      setNaming(true);
+                    }}
+                    hitSlop={10}
+                    accessibilityLabel="New playlist"
+                    style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+                    <SymbolView
+                      name={{ ios: 'plus', android: 'add', web: 'add' }}
+                      size={20}
+                      tintColor={theme.text}
+                      fallback={<ThemedText>+</ThemedText>}
+                    />
+                  </Pressable>
+                </GlassSurface>
+
+                {/* Everything that is not making a playlist lives behind this:
+                    importing one, and signing out. */}
+                <GlassSurface style={styles.circle}>
+                  <Pressable
+                    onPress={() => setMenuOpen(true)}
+                    hitSlop={10}
+                    accessibilityLabel="More"
+                    style={({ pressed }) => [styles.circleFill, pressed && styles.pressed]}>
+                    <SymbolView
+                      name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                      size={20}
+                      tintColor={theme.text}
+                      fallback={<ThemedText>···</ThemedText>}
+                    />
+                  </Pressable>
+                </GlassSurface>
+                <ProfileButton />
+              </View>
+            </View>
+
+            <ErrorBanner message={error} onRetry={refresh} />
+            </>
+          }
           ItemSeparatorComponent={() => (
             <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
           )}

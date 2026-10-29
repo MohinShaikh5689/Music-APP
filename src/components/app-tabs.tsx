@@ -75,17 +75,6 @@ export default function AppTabs() {
           )}
         </NativeTabs.Trigger>
 
-        <NativeTabs.Trigger name="you">
-          <NativeTabs.Trigger.Label>You</NativeTabs.Trigger.Label>
-          {IOS ? (
-            <NativeTabs.Trigger.Icon
-              sf={{ default: 'person.crop.circle', selected: 'person.crop.circle.fill' }}
-            />
-          ) : (
-            <NativeTabs.Trigger.Icon src={require('@/assets/images/tabIcons/you.png')} />
-          )}
-        </NativeTabs.Trigger>
-
         {/* Last, and given the search role: on iOS 26 that makes it the round
             button standing apart at the end of the bar, as in Apple Music. */}
         <NativeTabs.Trigger name="search" role="search">
