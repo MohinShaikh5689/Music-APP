@@ -23,7 +23,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   State,
   useActiveTrack,
@@ -78,6 +78,14 @@ import {
   pushSystemVolume,
   subscribeToSystemVolume,
 } from '@/lib/system-volume';
+import {
+  canPickOutput,
+  getOutputRoute,
+  isPrivateListening,
+  showOutputPicker,
+  subscribeToOutputRoute,
+} from '@/lib/output-route';
+import type { OutputKind } from '../../modules/system-volume';
 
 type PanelMode = 'artwork' | 'lyrics' | 'queue';
 
@@ -189,6 +197,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const outputRoute = useSyncExternalStore(subscribeToOutputRoute, getOutputRoute, getOutputRoute);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
   const liked = useSyncExternalStore(subscribeToLikes, getLikedSnapshot, getLikedSnapshot);
   const haptics = useSyncExternalStore(subscribeToHaptics, getHapticsState, getHapticsState);
@@ -711,7 +721,20 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
             <ArtworkBackdrop uri={thumbArt} />
 
             <View style={styles.container}>
-              <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
+              {/* Insets from the app's own provider rather than a SafeAreaView:
+                  inside the full-screen Modal the native view measured none,
+                  which put the grabber up under the Dynamic Island and the
+                  controls down on the home indicator. */}
+              <View
+                style={[
+                  styles.safeArea,
+                  {
+                    paddingTop: insets.top + Spacing.one,
+                    paddingBottom: insets.bottom + Spacing.three,
+                    paddingLeft: Spacing.four + insets.left,
+                    paddingRight: Spacing.four + insets.right,
+                  },
+                ]}>
                 <GestureDetector gesture={Gesture.Race(dismissDrag, trackSwipe)}>
                   <View style={styles.topArea}>
                     {/* A pill to pull, or an arrow to press. The pill is the iOS
@@ -916,6 +939,38 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         style={styles.panel}
                         entering={FadeIn.duration(240)}
                         exiting={FadeOut.duration(160)}>
+                        {/* Shuffle and repeat live with the queue they change,
+                            as in Apple Music, rather than under the artwork. */}
+                        <View style={styles.queueHeader}>
+                          <ThemedText style={styles.queueTitle}>Playing Next</ThemedText>
+                          <View style={styles.queueToggles}>
+                            <QueueToggle
+                              active={queue.shuffle}
+                              onPress={toggleShuffle}
+                              label={queue.shuffle ? 'Shuffle on' : 'Shuffle off'}
+                              symbol={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+                              fallback="⤨"
+                            />
+                            {/* Off, then the whole queue, then this one track. */}
+                            <QueueToggle
+                              active={queue.repeat !== 'off'}
+                              onPress={cycleRepeat}
+                              label={
+                                queue.repeat === 'one'
+                                  ? 'Repeating this song'
+                                  : queue.repeat === 'queue'
+                                    ? 'Repeating the queue'
+                                    : 'Repeat off'
+                              }
+                              symbol={
+                                queue.repeat === 'one'
+                                  ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
+                                  : { ios: 'repeat', android: 'repeat', web: 'repeat' }
+                              }
+                              fallback={queue.repeat === 'one' ? '↻1' : '↻'}
+                            />
+                          </View>
+                        </View>
                         <DraggableTrackList
                           tracks={queue.tracks}
                           currentIndex={queue.index}
@@ -1217,21 +1272,6 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     track has some - neither source has them for plenty of tracks, and
                     a dead toggle is worse than no toggle. */}
                 <View style={styles.footerRow}>
-                  <Pressable
-                    onPress={() => setAddingToPlaylist(true)}
-                    disabled={!queuedTrack}
-                    hitSlop={16}
-                    accessibilityLabel="Add to a playlist"
-                    android_ripple={MATERIAL ? RIPPLE : undefined}
-                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                    <SymbolView
-                      name={{ ios: 'plus.circle', android: 'playlist_add', web: 'playlist_add' }}
-                      size={28}
-                      tintColor={theme.textSecondary}
-                      fallback={<ThemedText themeColor="textSecondary">＋</ThemedText>}
-                    />
-                  </Pressable>
-
                   {lyricsPending ? (
                     <ActivityIndicator size="small" color={theme.textSecondary} />
                   ) : lyrics ? (
@@ -1254,39 +1294,37 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     </Pressable>
                   ) : null}
 
-                  {/* Off, then the whole queue, then this one track. Titled with
-                      what it is rather than what it will do, since the glyph
-                      already says the state. */}
-                  <Pressable
-                    onPress={cycleRepeat}
-                    hitSlop={16}
-                    accessibilityLabel={
-                      queue.repeat === 'one'
-                        ? 'Repeating this song'
-                        : queue.repeat === 'queue'
-                          ? 'Repeating the queue'
-                          : 'Repeat off'
-                    }
-                    android_ripple={MATERIAL ? RIPPLE : undefined}
-                    style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                    <SymbolView
-                      name={
-                        queue.repeat === 'one'
-                          ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
-                          : { ios: 'repeat', android: 'repeat', web: 'repeat' }
-                      }
-                      size={28}
-                      tintColor={queue.repeat === 'off' ? theme.textSecondary : theme.accent}
-                      fallback={
-                        <ThemedText
-                          style={{
-                            color: queue.repeat === 'off' ? theme.textSecondary : theme.accent,
-                          }}>
-                          {queue.repeat === 'one' ? '↻1' : '↻'}
-                        </ThemedText>
-                      }
-                    />
-                  </Pressable>
+                  {/* Where the sound is going, as Apple Music shows it: the
+                      headphones by name once they are in, the phone otherwise.
+                      Tapping it opens the system's own output picker. */}
+                  {outputRoute ? (
+                    <Pressable
+                      onPress={showOutputPicker}
+                      disabled={!canPickOutput()}
+                      hitSlop={12}
+                      accessibilityLabel={`Playing on ${outputRoute.name}. Choose where to play`}
+                      style={({ pressed }) => [styles.routeButton, pressed && styles.pressed]}>
+                      <SymbolView
+                        name={routeSymbol(outputRoute.kind)}
+                        size={22}
+                        tintColor={isPrivateListening(outputRoute) ? theme.accent : theme.textSecondary}
+                        fallback={<ThemedText themeColor="textSecondary">🎧</ThemedText>}
+                      />
+                      <ThemedText
+                        type="small"
+                        numberOfLines={1}
+                        style={[
+                          styles.routeName,
+                          {
+                            color: isPrivateListening(outputRoute)
+                              ? theme.accent
+                              : theme.textSecondary,
+                          },
+                        ]}>
+                        {outputRoute.name}
+                      </ThemedText>
+                    </Pressable>
+                  ) : null}
 
                   <Pressable
                     onPress={() => togglePanel('queue')}
@@ -1314,7 +1352,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     </ThemedText>
                   </View>
                 )}
-              </SafeAreaView>
+              </View>
             </View>
 
             <LyricCardSheet request={lyricCard} onClose={() => setLyricCard(null)} />
@@ -1379,9 +1417,98 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   );
 }
 
+type SymbolName = React.ComponentProps<typeof SymbolView>['name'];
+
+function routeSymbol(kind: OutputKind): SymbolName {
+  switch (kind) {
+    case 'headphones':
+      return { ios: 'headphones', android: 'headphones', web: 'headphones' };
+    case 'bluetooth':
+      return { ios: 'airpods', android: 'bluetooth_audio', web: 'headphones' };
+    case 'airplay':
+      return { ios: 'airplayaudio', android: 'cast', web: 'cast' };
+    case 'car':
+      return { ios: 'car.fill', android: 'directions_car', web: 'directions_car' };
+    case 'external':
+      return { ios: 'hifispeaker.fill', android: 'speaker', web: 'speaker' };
+    default:
+      return { ios: 'iphone', android: 'smartphone', web: 'smartphone' };
+  }
+}
+
+/** One of the pills above the queue: tinted while it is on. */
+function QueueToggle({
+  active,
+  onPress,
+  label,
+  symbol,
+  fallback,
+}: {
+  active: boolean;
+  onPress: () => void;
+  label: string;
+  symbol: SymbolName;
+  fallback: string;
+}) {
+  const theme = useTheme();
+  const tint = active ? theme.accentText : theme.text;
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [
+        styles.queueToggle,
+        { backgroundColor: active ? theme.accent : theme.backgroundSelected },
+        pressed && styles.pressed,
+      ]}>
+      <SymbolView
+        name={symbol}
+        size={16}
+        tintColor={tint}
+        fallback={<ThemedText style={{ color: tint }}>{fallback}</ThemedText>}
+      />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  queueHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: Spacing.three,
+  },
+  queueTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+  },
+  queueToggles: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  queueToggle: {
+    width: 44,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one + 2,
+    maxWidth: 160,
+  },
+  routeName: {
+    flexShrink: 1,
+    fontWeight: '600',
   },
   sheet: {
     overflow: 'hidden',
@@ -1391,7 +1518,6 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
     alignSelf: 'center',
     width: '100%',
     maxWidth: MaxContentWidth,
@@ -1601,9 +1727,9 @@ const styles = StyleSheet.create({
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    // Centred so the pair stays balanced whether or not the track has lyrics.
+    // Centred so the row stays balanced whether or not the track has lyrics.
     justifyContent: 'center',
-    gap: Spacing.six,
+    gap: Spacing.five,
     minHeight: 44,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,

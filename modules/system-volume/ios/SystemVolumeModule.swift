@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import ExpoModulesCore
 import MediaPlayer
 
@@ -15,11 +16,54 @@ import MediaPlayer
 public class SystemVolumeModule: Module {
   private var observation: NSKeyValueObservation?
   private var volumeView: MPVolumeView?
+  private var routeObserver: NSObjectProtocol?
+  private var routePicker: AVRoutePickerView?
 
   public func definition() -> ModuleDefinition {
     Name("SystemVolume")
 
-    Events("onVolumeChange")
+    Events("onVolumeChange", "onRouteChange")
+
+    // Where the sound is going right now: the headphones' own name ("AirPods
+    // Pro") and what kind of output it is, for the label under the volume bar.
+    Function("getOutputRoute") {
+      return SystemVolumeModule.currentRoute()
+    }
+
+    // The system's own output picker - AirPods, Bluetooth, AirPlay - opened by
+    // tapping the button inside an offscreen AVRoutePickerView, which is the
+    // only way to show it from a control of our own.
+    AsyncFunction("showRoutePicker") {
+      if self.routePicker == nil {
+        guard let window = Self.activeWindow() else {
+          return
+        }
+        let picker = AVRoutePickerView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        picker.alpha = 0.0001
+        window.addSubview(picker)
+        picker.layoutIfNeeded()
+        self.routePicker = picker
+      }
+      self.routePicker?.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
+    }
+    .runOnQueue(.main)
+
+    OnStartObserving("onRouteChange") {
+      self.routeObserver = NotificationCenter.default.addObserver(
+        forName: AVAudioSession.routeChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent("onRouteChange", SystemVolumeModule.currentRoute())
+      }
+    }
+
+    OnStopObserving("onRouteChange") {
+      if let observer = self.routeObserver {
+        NotificationCenter.default.removeObserver(observer)
+      }
+      self.routeObserver = nil
+    }
 
     Function("getVolume") {
       return Double(AVAudioSession.sharedInstance().outputVolume)
@@ -59,9 +103,15 @@ public class SystemVolumeModule: Module {
     OnDestroy {
       self.observation?.invalidate()
       self.observation = nil
+      if let observer = self.routeObserver {
+        NotificationCenter.default.removeObserver(observer)
+      }
+      self.routeObserver = nil
       DispatchQueue.main.async {
         self.volumeView?.removeFromSuperview()
         self.volumeView = nil
+        self.routePicker?.removeFromSuperview()
+        self.routePicker = nil
       }
     }
   }
@@ -80,6 +130,29 @@ public class SystemVolumeModule: Module {
       volumeView = view
     }
     return volumeView?.subviews.compactMap { $0 as? UISlider }.first
+  }
+
+  private static func currentRoute() -> [String: String] {
+    guard let output = AVAudioSession.sharedInstance().currentRoute.outputs.first else {
+      return ["name": "iPhone", "kind": "speaker"]
+    }
+    let kind: String
+    switch output.portType {
+    case .headphones, .usbAudio:
+      kind = "headphones"
+    case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP:
+      kind = "bluetooth"
+    case .airPlay:
+      kind = "airplay"
+    case .carAudio:
+      kind = "car"
+    case .HDMI, .lineOut:
+      kind = "external"
+    default:
+      kind = "speaker"
+    }
+    let name = kind == "speaker" ? UIDevice.current.model : output.portName
+    return ["name": name, "kind": kind]
   }
 
   private static func activeWindow() -> UIWindow? {

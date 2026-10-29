@@ -1,8 +1,12 @@
 package expo.modules.systemvolume
 
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -25,11 +29,42 @@ class SystemVolumeModule : Module() {
     get() = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
   private var observer: ContentObserver? = null
+  private var deviceCallback: AudioDeviceCallback? = null
 
   override fun definition() = ModuleDefinition {
     Name("SystemVolume")
 
-    Events("onVolumeChange")
+    Events("onVolumeChange", "onRouteChange")
+
+    Function("getOutputRoute") {
+      return@Function currentRoute()
+    }
+
+    // Android has no in-app output picker to borrow, so this opens the
+    // Bluetooth settings, where headphones are connected from.
+    AsyncFunction("showRoutePicker") {
+      val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+    }
+
+    OnStartObserving("onRouteChange") {
+      val callback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+          sendEvent("onRouteChange", currentRoute())
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+          sendEvent("onRouteChange", currentRoute())
+        }
+      }
+      audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+      deviceCallback = callback
+    }
+
+    OnStopObserving("onRouteChange") {
+      deviceCallback?.let { audioManager.unregisterAudioDeviceCallback(it) }
+      deviceCallback = null
+    }
 
     Function("getVolume") {
       return@Function currentVolume()
@@ -60,7 +95,25 @@ class SystemVolumeModule : Module() {
     OnDestroy {
       observer?.let { context.contentResolver.unregisterContentObserver(it) }
       observer = null
+      deviceCallback?.let { audioManager.unregisterAudioDeviceCallback(it) }
+      deviceCallback = null
     }
+  }
+
+  /** The output most likely carrying the music: headphones over the speaker. */
+  private fun currentRoute(): Map<String, String> {
+    val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    fun kindOf(type: Int): String? = when (type) {
+      AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bluetooth"
+      AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+      AudioDeviceInfo.TYPE_USB_HEADSET -> "headphones"
+      else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) "bluetooth" else null
+    }
+    val device = devices.firstOrNull { kindOf(it.type) != null }
+      ?: return mapOf("name" to "Phone", "kind" to "speaker")
+    val name = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Headphones"
+    return mapOf("name" to name, "kind" to kindOf(device.type)!!)
   }
 
   private fun currentVolume(): Double {
