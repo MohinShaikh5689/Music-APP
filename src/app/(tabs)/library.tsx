@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -71,6 +71,14 @@ export default function LibraryScreen() {
       cancelled = true;
     };
   }, [userId, reloadToken]);
+
+  // Coming back to the tab reads the list again, quietly: a playlist saved
+  // from an album or a chart page elsewhere should be here when you return.
+  useFocusEffect(
+    useCallback(() => {
+      setReloadToken((token) => token + 1);
+    }, [])
+  );
 
   const refresh = useCallback(() => {
     setRefreshing(true);

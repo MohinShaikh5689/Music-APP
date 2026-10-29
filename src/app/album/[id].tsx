@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
@@ -24,10 +24,15 @@ import { getAlbumTracks, getYouTubePlaylistTracks, type TrackSummary } from '@/l
 import { openTrackArtist } from '@/lib/open-artist';
 import { shareTrack } from '@/lib/share';
 import { addToQueue, playNext, playTrack } from '@/lib/player';
+import { useAuth } from '@/lib/auth';
+import { selectionFeedback } from '@/lib/haptics';
+import { addTracksToPlaylist, createPlaylist, setPlaylistImage } from '@/lib/playlists';
 import { shuffled } from '@/lib/shuffle';
 
 /** The cover is the centrepiece, as on the playlist page. */
 const COVER = 240;
+/** Songs written per request when saving to the library. */
+const SAVE_BLOCK = 100;
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 
@@ -118,6 +123,33 @@ export default function AlbumPage() {
       cancelled = true;
     };
   }, [params.thumbnailUrl]);
+
+  const { session } = useAuth();
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const saveToLibrary = useCallback(async () => {
+    const userId = session?.user.id;
+    if (!tracks?.length || !userId) return;
+    setSaveState('saving');
+    setError(null);
+    try {
+      const playlist = await createPlaylist(params.title || (isPlaylist ? 'Playlist' : 'Album'), userId);
+      // In blocks, as the playlist import does, so a long chart is not one
+      // oversized request.
+      for (let start = 0; start < tracks.length; start += SAVE_BLOCK) {
+        await addTracksToPlaylist(playlist.id, tracks.slice(start, start + SAVE_BLOCK), start);
+      }
+      if (params.thumbnailUrl) {
+        await setPlaylistImage(playlist.id, artworkUrl(params.thumbnailUrl, FULL_ART_PX) ?? params.thumbnailUrl).catch(
+          () => {}
+        );
+      }
+      selectionFeedback();
+      setSaveState('saved');
+    } catch (err) {
+      setSaveState('idle');
+      setError(friendlyError(err, 'Could not add this to your library'));
+    }
+  }, [session?.user.id, tracks, params.title, params.thumbnailUrl, isPlaylist]);
 
   const playFrom = useCallback((list: TrackSummary[], index: number) => {
     if (!list.length) return;
@@ -242,30 +274,45 @@ export default function AlbumPage() {
             <SymbolView
               name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
               size={30}
-              tintColor="#fff"
-              fallback={<ThemedText style={{ color: '#fff' }}>▶</ThemedText>}
+              // The colour made to sit on the accent: white on the app's red,
+              // the page's deep shade on a page's pale tint - fixed white
+              // vanished there once the cover's colour came in.
+              tintColor={theme.accentText}
+              fallback={<ThemedText style={{ color: theme.accentText }}>▶</ThemedText>}
             />
           </Pressable>
 
+          {/* Saves the whole record as one of the account's own playlists,
+              so it is in the Library to come back to and can be downloaded.
+              Single songs still go to the queue from their menus. */}
           <Pressable
-            onPress={async () => {
-              // One at a time: the queue's order is the album's order, and
-              // firing them off together would leave it to chance.
-              for (const track of tracks ?? []) await addToQueue(track);
-            }}
-            disabled={!tracks?.length}
-            accessibilityLabel={isPlaylist ? 'Add the playlist to the queue' : 'Add the album to the queue'}
+            onPress={saveToLibrary}
+            disabled={!tracks?.length || saveState !== 'idle'}
+            accessibilityLabel={
+              saveState === 'saved' ? 'Added to your library' : 'Add to your library'
+            }
             style={({ pressed }) => [
               styles.circle,
-              { backgroundColor: theme.backgroundElement, opacity: tracks?.length ? 1 : 0.4 },
+              {
+                backgroundColor: theme.backgroundElement,
+                opacity: tracks?.length || saveState === 'saved' ? 1 : 0.4,
+              },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{ ios: 'text.badge.plus', android: 'queue_music', web: 'queue_music' }}
-              size={22}
-              tintColor={theme.text}
-              fallback={<ThemedText>＋</ThemedText>}
-            />
+            {saveState === 'saving' ? (
+              <ActivityIndicator color={theme.text} />
+            ) : (
+              <SymbolView
+                name={
+                  saveState === 'saved'
+                    ? { ios: 'checkmark', android: 'check', web: 'check' }
+                    : { ios: 'plus', android: 'add', web: 'add' }
+                }
+                size={22}
+                tintColor={theme.text}
+                fallback={<ThemedText>{saveState === 'saved' ? '✓' : '＋'}</ThemedText>}
+              />
+            )}
           </Pressable>
         </View>
 
