@@ -1306,7 +1306,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       style={({ pressed }) => [styles.routeButton, pressed && styles.pressed]}>
                       <SymbolView
                         name={routeSymbol(outputRoute.kind)}
-                        size={22}
+                        size={24}
                         tintColor={isPrivateListening(outputRoute) ? theme.accent : theme.textSecondary}
                         fallback={<ThemedText themeColor="textSecondary">🎧</ThemedText>}
                       />
@@ -1421,10 +1421,11 @@ type SymbolName = React.ComponentProps<typeof SymbolView>['name'];
 
 function routeSymbol(kind: OutputKind): SymbolName {
   switch (kind) {
+    // Earbuds for anything in the ears, as Apple Music draws it.
     case 'headphones':
-      return { ios: 'headphones', android: 'headphones', web: 'headphones' };
+      return { ios: 'earbuds', android: 'headphones', web: 'headphones' };
     case 'bluetooth':
-      return { ios: 'airpods', android: 'bluetooth_audio', web: 'headphones' };
+      return { ios: 'airpods', android: 'headphones', web: 'headphones' };
     case 'airplay':
       return { ios: 'airplayaudio', android: 'cast', web: 'cast' };
     case 'car':
@@ -1500,15 +1501,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Glyph on top, the device's name underneath.
   routeButton: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one + 2,
-    maxWidth: 160,
+    gap: 2,
+    maxWidth: 140,
   },
   routeName: {
-    flexShrink: 1,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
+    textAlign: 'center',
   },
   sheet: {
     overflow: 'hidden',
