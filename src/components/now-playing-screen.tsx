@@ -776,9 +776,9 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   styles.safeArea,
                   {
                     paddingTop: insets.top + Spacing.one,
-                    // Into the home indicator's band a little, as Apple Music
-                    // sits: the bottom row only needs to clear the bar itself.
-                    paddingBottom: Math.max(insets.bottom - Spacing.three, Spacing.two),
+                    // Just clear of the home indicator, with a little room
+                    // under the bottom row - not the full gutter on top of it.
+                    paddingBottom: insets.bottom + Spacing.one,
                     paddingLeft: Spacing.four + insets.left,
                     paddingRight: Spacing.four + insets.right,
                   },
@@ -1782,6 +1782,7 @@ const styles = StyleSheet.create({
     gap: Spacing.five,
     minHeight: 44,
     paddingTop: Spacing.two,
+    paddingBottom: Spacing.one,
   },
   errorBanner: {
     borderRadius: Spacing.two,
