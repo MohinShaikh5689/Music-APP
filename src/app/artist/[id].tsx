@@ -22,6 +22,7 @@ import { SkeletonTrackRows } from '@/components/skeleton';
 import { GlassSurface } from '@/components/glass-surface';
 import { PressableScale } from '@/components/pressable-scale';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -422,46 +423,48 @@ export default function ArtistPage() {
               )
             }
             renderItem={({ item, index }) => (
-              <Pressable
-                onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
-                onLongPress={() => setActionsFor(item)}
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                <ThemedText
-                  type="small"
-                  themeColor="textSecondary"
-                  style={styles.trackNumber}>
-                  {index + 1}
-                </ThemedText>
-                <View style={styles.rowText}>
-                  <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                    {item.title}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {item.artist}
-                  </ThemedText>
-                </View>
-                {formatDuration(item.durationSeconds) ? (
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {formatDuration(item.durationSeconds)}
-                  </ThemedText>
-                ) : null}
+              <SwipeToQueue track={item}>
                 <Pressable
-                  onPress={() => setActionsFor(item)}
-                  hitSlop={10}
-                  accessibilityLabel={`More options for ${item.title}`}
-                  style={({ pressed }) => pressed && styles.pressed}>
-                  <SymbolView
-                    name={{
-                      ios: 'ellipsis',
-                      android: 'more_horiz',
-                      web: 'more_horiz',
-                    }}
-                    size={18}
-                    tintColor={theme.textSecondary}
-                    fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
-                  />
+                  onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
+                  onLongPress={() => setActionsFor(item)}
+                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                  <ThemedText
+                    type="small"
+                    themeColor="textSecondary"
+                    style={styles.trackNumber}>
+                    {index + 1}
+                  </ThemedText>
+                  <View style={styles.rowText}>
+                    <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                      {item.title}
+                    </ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                      {item.artist}
+                    </ThemedText>
+                  </View>
+                  {formatDuration(item.durationSeconds) ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {formatDuration(item.durationSeconds)}
+                    </ThemedText>
+                  ) : null}
+                  <Pressable
+                    onPress={() => setActionsFor(item)}
+                    hitSlop={10}
+                    accessibilityLabel={`More options for ${item.title}`}
+                    style={({ pressed }) => pressed && styles.pressed}>
+                    <SymbolView
+                      name={{
+                        ios: 'ellipsis',
+                        android: 'more_horiz',
+                        web: 'more_horiz',
+                      }}
+                      size={18}
+                      tintColor={theme.textSecondary}
+                      fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                    />
+                  </Pressable>
                 </Pressable>
-              </Pressable>
+              </SwipeToQueue>
             )}
           />
         </View>
@@ -632,32 +635,34 @@ export default function ArtistPage() {
                               )
                         }
                         exiting={index < PREVIEW_ROWS ? undefined : FadeOut.duration(FOLD_MS)}>
-                        <Pressable
-                          onPress={() => onSelectTrack(item, index, topSongs)}
-                          onLongPress={() => setActionsFor(item)}
-                          style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                          <Image
-                            transition={180}
-                            source={{
-                              uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
-                            }}
-                            contentFit="cover"
-                            style={styles.rowArt}
-                          />
-                          <View style={styles.rowText}>
-                            <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                              {item.title}
-                            </ThemedText>
-                            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                              {item.album ?? item.artist}
-                            </ThemedText>
-                          </View>
-                          {formatDuration(item.durationSeconds) ? (
-                            <ThemedText type="small" themeColor="textSecondary">
-                              {formatDuration(item.durationSeconds)}
-                            </ThemedText>
-                          ) : null}
-                        </Pressable>
+                        <SwipeToQueue track={item}>
+                          <Pressable
+                            onPress={() => onSelectTrack(item, index, topSongs)}
+                            onLongPress={() => setActionsFor(item)}
+                            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                            <Image
+                              transition={180}
+                              source={{
+                                uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
+                              }}
+                              contentFit="cover"
+                              style={styles.rowArt}
+                            />
+                            <View style={styles.rowText}>
+                              <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                                {item.title}
+                              </ThemedText>
+                              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                                {item.album ?? item.artist}
+                              </ThemedText>
+                            </View>
+                            {formatDuration(item.durationSeconds) ? (
+                              <ThemedText type="small" themeColor="textSecondary">
+                                {formatDuration(item.durationSeconds)}
+                              </ThemedText>
+                            ) : null}
+                          </Pressable>
+                        </SwipeToQueue>
                       </Animated.View>
                     ))}
                   </Animated.View>

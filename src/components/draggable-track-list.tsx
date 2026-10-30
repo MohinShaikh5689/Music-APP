@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ProgressRing } from '@/components/progress-ring';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -75,6 +76,11 @@ interface DraggableTrackListProps {
    * visible ones would land a song somewhere relative to ones that are hidden.
    */
   reorderable?: boolean;
+  /**
+   * Swipe a row right to play it next, left to add it to the queue. Off for
+   * the queue itself, where both would only move a song within the list.
+   */
+  swipeToQueue?: boolean;
   /** With no connection, songs that are not on the phone are dimmed - they cannot play. */
   offline?: boolean;
   ListHeaderComponent?: ReactElement;
@@ -111,6 +117,7 @@ export function DraggableTrackList({
   refreshing,
   onRefresh,
   reorderable = true,
+  swipeToQueue = false,
   offline = false,
 }: DraggableTrackListProps) {
   const theme = useTheme();
@@ -306,6 +313,7 @@ export function DraggableTrackList({
           download={download}
           downloadProgress={fraction ?? 0}
           reorderable={reorderable}
+          swipeToQueue={swipeToQueue}
           dimmed={offline && download !== 'saved'}
           theme={theme}
         />
@@ -320,6 +328,7 @@ export function DraggableTrackList({
       downloadedIds,
       downloadProgress,
       reorderable,
+      swipeToQueue,
       offline,
       theme,
     ]
@@ -390,6 +399,7 @@ interface RowProps {
   download: DownloadMark;
   downloadProgress: number;
   reorderable: boolean;
+  swipeToQueue: boolean;
   dimmed: boolean;
   theme: ReturnType<typeof useTheme>;
 }
@@ -415,6 +425,7 @@ const Row = memo(function Row({
   download,
   downloadProgress,
   reorderable,
+  swipeToQueue,
   dimmed,
   theme,
 }: RowProps) {
@@ -482,95 +493,99 @@ const Row = memo(function Row({
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View style={style}>
-        <Pressable
-          onPress={() => onPlay(index)}
-          style={({ pressed }) => [styles.row, dimmed && styles.dimmed, pressed && styles.pressed]}>
-          <Image
-            transition={180}
-            source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
-            contentFit="cover"
-            style={[styles.art, { backgroundColor: theme.backgroundElement }]}
-          />
-          <View style={styles.text}>
-            {/* In front of the name rather than off at the end of the row:
-                whether a song will play with no signal belongs with the song,
-                and the end of the row already carries its length. */}
-            <View style={styles.titleLine}>
-              {download === 'fetching' ? (
-                <ProgressRing
-                  fraction={downloadProgress}
-                  size={13}
-                  thickness={1.5}
-                  colour={theme.accent}
-                  trackColour={theme.accent + '33'}
-                />
-              ) : download === 'saved' ? (
-                <SymbolView
-                  name={{
-                    ios: 'arrow.down.circle.fill',
-                    android: 'download_done',
-                    web: 'download_done',
-                  }}
-                  size={13}
-                  tintColor={theme.accent}
-                  fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
-                />
-              ) : null}
-              <ThemedText
-                numberOfLines={1}
-                style={styles.title}
-                themeColor={isCurrent ? 'accent' : 'text'}>
-                {track.title}
+        {/* Sideways for the queue, held for reordering: the swipe claims only
+            a clearly horizontal drag, and the reorder waits for a hold. */}
+        <SwipeToQueue track={track} enabled={swipeToQueue}>
+          <Pressable
+            onPress={() => onPlay(index)}
+            style={({ pressed }) => [styles.row, dimmed && styles.dimmed, pressed && styles.pressed]}>
+            <Image
+              transition={180}
+              source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+              contentFit="cover"
+              style={[styles.art, { backgroundColor: theme.backgroundElement }]}
+            />
+            <View style={styles.text}>
+              {/* In front of the name rather than off at the end of the row:
+                  whether a song will play with no signal belongs with the song,
+                  and the end of the row already carries its length. */}
+              <View style={styles.titleLine}>
+                {download === 'fetching' ? (
+                  <ProgressRing
+                    fraction={downloadProgress}
+                    size={13}
+                    thickness={1.5}
+                    colour={theme.accent}
+                    trackColour={theme.accent + '33'}
+                  />
+                ) : download === 'saved' ? (
+                  <SymbolView
+                    name={{
+                      ios: 'arrow.down.circle.fill',
+                      android: 'download_done',
+                      web: 'download_done',
+                    }}
+                    size={13}
+                    tintColor={theme.accent}
+                    fallback={<ThemedText style={{ color: theme.accent }}>↓</ThemedText>}
+                  />
+                ) : null}
+                <ThemedText
+                  numberOfLines={1}
+                  style={styles.title}
+                  themeColor={isCurrent ? 'accent' : 'text'}>
+                  {track.title}
+                </ThemedText>
+              </View>
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                {track.artist}
               </ThemedText>
             </View>
-            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-              {track.artist}
-            </ThemedText>
-          </View>
-          {isCurrent && (
-            <SymbolView
-              name={{ ios: 'speaker.wave.2.fill', android: 'volume_up', web: 'volume_up' }}
-              size={16}
-              tintColor={theme.accent}
-              fallback={<ThemedText style={{ color: theme.accent }}>▶</ThemedText>}
-            />
-          )}
-          {formatDuration(track.durationSeconds) ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {formatDuration(track.durationSeconds)}
-            </ThemedText>
-          ) : null}
-          {/* Nothing else on the row says it can be moved, and a gesture that
-              has to be held is the one kind nobody discovers by accident. The
-              grip is the sign everyone already reads as "drag me"; it is not a
-              button, because the hold works anywhere on the row and pressing
-              only the handle would make the row harder to move, not easier. */}
-          {reorderable && (
-            <SymbolView
-              name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
-              size={18}
-              tintColor={theme.textSecondary}
-              fallback={<ThemedText themeColor="textSecondary">≡</ThemedText>}
-            />
-          )}
-          {/* A menu rather than the remove button that used to sit here: this
-              is next to the row you tap to play a song, and a mistaken tap
-              should not be able to take the song away. */}
-          {onShowActions && (
-          <Pressable
-            onPress={() => onShowActions(track, index)}
-            hitSlop={10}
-            accessibilityLabel={`More options for ${track.title}`}
-            style={({ pressed }) => pressed && styles.pressed}>
-            <SymbolView
-              name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-              size={20}
-              tintColor={theme.textSecondary}
-              fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
-            />
+            {isCurrent && (
+              <SymbolView
+                name={{ ios: 'speaker.wave.2.fill', android: 'volume_up', web: 'volume_up' }}
+                size={16}
+                tintColor={theme.accent}
+                fallback={<ThemedText style={{ color: theme.accent }}>▶</ThemedText>}
+              />
+            )}
+            {formatDuration(track.durationSeconds) ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {formatDuration(track.durationSeconds)}
+              </ThemedText>
+            ) : null}
+            {/* Nothing else on the row says it can be moved, and a gesture that
+                has to be held is the one kind nobody discovers by accident. The
+                grip is the sign everyone already reads as "drag me"; it is not a
+                button, because the hold works anywhere on the row and pressing
+                only the handle would make the row harder to move, not easier. */}
+            {reorderable && (
+              <SymbolView
+                name={{ ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' }}
+                size={18}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">≡</ThemedText>}
+              />
+            )}
+            {/* A menu rather than the remove button that used to sit here: this
+                is next to the row you tap to play a song, and a mistaken tap
+                should not be able to take the song away. */}
+            {onShowActions && (
+            <Pressable
+              onPress={() => onShowActions(track, index)}
+              hitSlop={10}
+              accessibilityLabel={`More options for ${track.title}`}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <SymbolView
+                name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                size={20}
+                tintColor={theme.textSecondary}
+                fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
+              />
+            </Pressable>
+            )}
           </Pressable>
-          )}
-        </Pressable>
+        </SwipeToQueue>
       </Animated.View>
     </GestureDetector>
   );

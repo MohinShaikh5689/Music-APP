@@ -22,6 +22,7 @@ import { OfflineBanner } from '@/components/offline-banner';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { ProfileButton } from '@/components/profile-button';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -436,53 +437,55 @@ export default function SearchScreen() {
               const isActive = activeTrack?.videoId === item.videoId;
               const duration = formatDuration(item.durationSeconds);
               return (
-                <Pressable
-                  onPress={() => onSelectTrack(item, index, results)}
-                  onLongPress={() => setActionsFor(item)}
-                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                  {item.thumbnailUrl ? (
-                    <Image
-                      transition={180}
-                      source={{
-                        uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
-                      }}
-                      contentFit="cover"
-                      style={styles.thumbnail}
-                    />
-                  ) : (
-                    <View
-                      style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
-                    />
-                  )}
-                  <View style={styles.rowText}>
-                    <ThemedText
-                      numberOfLines={1}
-                      style={styles.rowTitle}
-                      themeColor={isActive ? 'accent' : 'text'}>
-                      {item.title}
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                      {item.album ? `${item.artist} · ${item.album}` : item.artist}
-                    </ThemedText>
-                  </View>
-                  {duration && (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {duration}
-                    </ThemedText>
-                  )}
+                <SwipeToQueue track={item}>
                   <Pressable
-                    onPress={() => setActionsFor(item)}
-                    hitSlop={10}
-                    accessibilityLabel={`More options for ${item.title}`}
-                    style={({ pressed }) => pressed && styles.pressed}>
-                    <SymbolView
-                      name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                      size={18}
-                      tintColor={theme.textSecondary}
-                      fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
-                    />
+                    onPress={() => onSelectTrack(item, index, results)}
+                    onLongPress={() => setActionsFor(item)}
+                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                    {item.thumbnailUrl ? (
+                      <Image
+                        transition={180}
+                        source={{
+                          uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
+                        }}
+                        contentFit="cover"
+                        style={styles.thumbnail}
+                      />
+                    ) : (
+                      <View
+                        style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
+                      />
+                    )}
+                    <View style={styles.rowText}>
+                      <ThemedText
+                        numberOfLines={1}
+                        style={styles.rowTitle}
+                        themeColor={isActive ? 'accent' : 'text'}>
+                        {item.title}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                        {item.album ? `${item.artist} · ${item.album}` : item.artist}
+                      </ThemedText>
+                    </View>
+                    {duration && (
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {duration}
+                      </ThemedText>
+                    )}
+                    <Pressable
+                      onPress={() => setActionsFor(item)}
+                      hitSlop={10}
+                      accessibilityLabel={`More options for ${item.title}`}
+                      style={({ pressed }) => pressed && styles.pressed}>
+                      <SymbolView
+                        name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                        size={18}
+                        tintColor={theme.textSecondary}
+                        fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                      />
+                    </Pressable>
                   </Pressable>
-                </Pressable>
+                </SwipeToQueue>
               );
             }}
           />

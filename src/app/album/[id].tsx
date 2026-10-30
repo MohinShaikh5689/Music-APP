@@ -10,6 +10,7 @@ import { ColorTint } from '@/components/color-tint';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -320,52 +321,53 @@ export default function AlbumPage() {
           <SkeletonTrackRows art={24} />
         ) : (
           tracks.map((track, index) => (
-            <Pressable
-              key={`${track.videoId}-${index}`}
-              onPress={() => playFrom(tracks, index)}
-              onLongPress={() => setActionsFor(track)}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-              {/* Numbered on an album, where every song shares one cover and
-                  a column of the same thumbnail says nothing; covered on a
-                  playlist, where each song brings its own. */}
-              {isPlaylist ? (
-                <Image
-                  transition={180}
-                  source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
-                  contentFit="cover"
-                  style={[styles.rowArt, { backgroundColor: theme.backgroundElement }]}
-                />
-              ) : (
-                <ThemedText type="small" themeColor="textSecondary" style={styles.rowNumber}>
-                  {index + 1}
-                </ThemedText>
-              )}
-              <View style={styles.rowText}>
-                <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                  {track.title}
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                  {track.artist}
-                </ThemedText>
-              </View>
-              {formatDuration(track.durationSeconds) ? (
-                <ThemedText type="small" themeColor="textSecondary">
-                  {formatDuration(track.durationSeconds)}
-                </ThemedText>
-              ) : null}
+            <SwipeToQueue track={track} key={`${track.videoId}-${index}`}>
               <Pressable
-                onPress={() => setActionsFor(track)}
-                hitSlop={10}
-                accessibilityLabel={`More options for ${track.title}`}
-                style={({ pressed }) => pressed && styles.pressed}>
-                <SymbolView
-                  name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                  size={20}
-                  tintColor={theme.textSecondary}
-                  fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
-                />
+                onPress={() => playFrom(tracks, index)}
+                onLongPress={() => setActionsFor(track)}
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                {/* Numbered on an album, where every song shares one cover and
+                    a column of the same thumbnail says nothing; covered on a
+                    playlist, where each song brings its own. */}
+                {isPlaylist ? (
+                  <Image
+                    transition={180}
+                    source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+                    contentFit="cover"
+                    style={[styles.rowArt, { backgroundColor: theme.backgroundElement }]}
+                  />
+                ) : (
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.rowNumber}>
+                    {index + 1}
+                  </ThemedText>
+                )}
+                <View style={styles.rowText}>
+                  <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                    {track.title}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {track.artist}
+                  </ThemedText>
+                </View>
+                {formatDuration(track.durationSeconds) ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {formatDuration(track.durationSeconds)}
+                  </ThemedText>
+                ) : null}
+                <Pressable
+                  onPress={() => setActionsFor(track)}
+                  hitSlop={10}
+                  accessibilityLabel={`More options for ${track.title}`}
+                  style={({ pressed }) => pressed && styles.pressed}>
+                  <SymbolView
+                    name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                    size={20}
+                    tintColor={theme.textSecondary}
+                    fallback={<ThemedText themeColor="textSecondary">···</ThemedText>}
+                  />
+                </Pressable>
               </Pressable>
-            </Pressable>
+            </SwipeToQueue>
           ))
         )}
       </ScrollView>

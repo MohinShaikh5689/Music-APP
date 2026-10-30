@@ -653,6 +653,7 @@ export default function PlaylistPage() {
         </View>
 
         <DraggableTrackList
+          swipeToQueue
           tracks={shown}
           currentIndex={currentIndex}
           downloadedIds={downloadedIds}
