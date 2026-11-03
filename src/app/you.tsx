@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SettingsRow, SettingsSection } from '@/components/settings-list';
+import { MATERIAL, ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -150,9 +151,24 @@ export default function YouScreen() {
           </View>
 
           <View style={styles.figures}>
-            <Figure icon="music.note" colour="#FF2D55" label="Songs" value={`${summary.songs}`} />
-            <Figure icon="play.fill" colour="#AF52DE" label="Plays" value={`${summary.plays}`} />
-            <Figure icon="clock.fill" colour="#FF9500" label="Hours" value={hours(summary.seconds)} />
+            <Figure
+              icon={{ ios: 'music.note', android: 'music_note', web: 'music_note' }}
+              colour="#FF2D55"
+              label="Songs"
+              value={`${summary.songs}`}
+            />
+            <Figure
+              icon={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+              colour="#AF52DE"
+              label="Plays"
+              value={`${summary.plays}`}
+            />
+            <Figure
+              icon={{ ios: 'clock.fill', android: 'schedule', web: 'schedule' }}
+              colour="#FF9500"
+              label="Hours"
+              value={hours(summary.seconds)}
+            />
           </View>
 
           <View style={styles.block}>
@@ -163,9 +179,10 @@ export default function YouScreen() {
                   <Pressable
                     key={entry.track.videoId}
                     onPress={() => playTrack(entry.track).catch(() => {})}
+                    android_ripple={ripple(theme.text + '1F')}
                     style={({ pressed }) => [
                       styles.row,
-                      pressed && { backgroundColor: theme.backgroundSelected },
+                      pressed && !MATERIAL && { backgroundColor: theme.backgroundSelected },
                     ]}>
                     <ThemedText themeColor="textSecondary" style={styles.rank}>
                       {index + 1}
@@ -365,7 +382,7 @@ function Figure({
   label,
   value,
 }: {
-  icon: string;
+  icon: SymbolViewProps['name'];
   colour: string;
   label: string;
   value: string;
@@ -374,7 +391,7 @@ function Figure({
   return (
     <View style={[styles.figure, { backgroundColor: theme.backgroundElement }]}>
       <View style={[styles.figureIcon, { backgroundColor: colour + '2E' }]}>
-        <SymbolView name={icon as never} size={15} tintColor={colour} />
+        <SymbolView name={icon} size={15} tintColor={colour} />
       </View>
       <ThemedText style={styles.figureValue} numberOfLines={1} adjustsFontSizeToFit>
         {value}
@@ -443,6 +460,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: Spacing.two,
     experimental_backgroundImage: 'linear-gradient(135deg, #FF4A63, #B3122B)',
+    // Under the gradient, so Android has a surface to cast elevation from.
+    backgroundColor: '#D41E3A',
+    elevation: 8,
     shadowColor: '#FF2D4D',
     shadowOpacity: 0.4,
     shadowRadius: 20,

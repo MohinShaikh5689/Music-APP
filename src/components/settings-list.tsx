@@ -2,6 +2,7 @@ import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Children, Fragment, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
+import { MATERIAL, ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -80,10 +81,11 @@ export function SettingsRow({
     <Pressable
       onPress={onPress}
       disabled={!onPress || disabled}
+      android_ripple={ripple(theme.text + '1F')}
       style={({ pressed }) => [
         styles.row,
         disabled && styles.disabled,
-        pressed && { backgroundColor: theme.backgroundSelected },
+        pressed && !MATERIAL && { backgroundColor: theme.backgroundSelected },
       ]}>
       <View style={[styles.icon, { backgroundColor: colour }]}>
         <SymbolView name={icon} size={16} tintColor="#FFFFFF" weight="semibold" />

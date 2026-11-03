@@ -23,6 +23,7 @@ import { GlassSurface } from '@/components/glass-surface';
 import { PressableScale } from '@/components/pressable-scale';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -425,7 +426,8 @@ export default function ArtistPage() {
             renderItem={({ item, index }) => (
               <SwipeToQueue track={item}>
                 <Pressable
-                  onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
+                  android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
                   onLongPress={() => setActionsFor(item)}
                   style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                   <ThemedText
@@ -637,7 +639,8 @@ export default function ArtistPage() {
                         exiting={index < PREVIEW_ROWS ? undefined : FadeOut.duration(FOLD_MS)}>
                         <SwipeToQueue track={item}>
                           <Pressable
-                            onPress={() => onSelectTrack(item, index, topSongs)}
+                            android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, topSongs)}
                             onLongPress={() => setActionsFor(item)}
                             style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                             <Image

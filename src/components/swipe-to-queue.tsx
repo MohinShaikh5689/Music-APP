@@ -50,12 +50,20 @@ export function SwipeToQueue({
   const queueNext = () => {
     tapFeedback();
     playNext(track).catch(() => {});
-    showToast(`Playing next: ${track.title}`, 'text.insert');
+    showToast(`Playing next: ${track.title}`, {
+      ios: 'text.insert',
+      android: 'playlist_play',
+      web: 'playlist_play',
+    });
   };
   const queueLast = () => {
     tapFeedback();
     addToQueue(track).catch(() => {});
-    showToast(`Added to the queue: ${track.title}`, 'text.append');
+    showToast(`Added to the queue: ${track.title}`, {
+      ios: 'text.append',
+      android: 'queue_music',
+      web: 'queue_music',
+    });
   };
 
   const pan = Gesture.Pan()

@@ -1,4 +1,4 @@
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import { SymbolView } from 'expo-symbols';
 import { useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
@@ -30,7 +30,7 @@ export function Toast() {
         <View style={styles.inner}>
           {toast.icon ? (
             <SymbolView
-              name={toast.icon as SymbolViewProps['name']}
+              name={toast.icon}
               size={16}
               tintColor={theme.text}
             />
@@ -60,6 +60,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
   inner: {
     flexDirection: 'row',

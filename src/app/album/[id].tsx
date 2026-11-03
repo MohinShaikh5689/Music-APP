@@ -11,6 +11,7 @@ import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -323,7 +324,8 @@ export default function AlbumPage() {
           tracks.map((track, index) => (
             <SwipeToQueue track={track} key={`${track.videoId}-${index}`}>
               <Pressable
-                onPress={() => playFrom(tracks, index)}
+                android_ripple={ripple(theme.text + '1F')}
+onPress={() => playFrom(tracks, index)}
                 onLongPress={() => setActionsFor(track)}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                 {/* Numbered on an album, where every song shares one cover and

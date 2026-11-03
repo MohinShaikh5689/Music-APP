@@ -20,6 +20,7 @@ import Animated, {
 
 import { GlassSurface } from '@/components/glass-surface';
 import { PressableScale } from '@/components/pressable-scale';
+import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -341,6 +342,7 @@ function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
               }}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
+              android_ripple={ripple('#FFFFFF24', true)}
               style={styles.segmentOption}>
               <ThemedText
                 type="smallBold"
@@ -371,6 +373,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.two,
+    backgroundColor: '#D41E3A',
+    elevation: 10,
     shadowColor: '#FF2D4D',
     shadowOpacity: 0.55,
     shadowRadius: 28,
@@ -459,6 +463,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: Spacing.two,
     overflow: 'hidden',
+    backgroundColor: '#D41E3A',
+    elevation: 6,
     shadowColor: '#FF2D4D',
     shadowOpacity: 0.4,
     shadowRadius: 18,

@@ -1565,6 +1565,7 @@ function QueueToggle({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}
+      android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
       style={({ pressed }) => [
         styles.queueToggle,
         { backgroundColor: active ? theme.accent : theme.backgroundSelected },

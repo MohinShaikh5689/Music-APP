@@ -23,6 +23,7 @@ import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { ProfileButton } from '@/components/profile-button';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -439,7 +440,8 @@ export default function SearchScreen() {
               return (
                 <SwipeToQueue track={item}>
                   <Pressable
-                    onPress={() => onSelectTrack(item, index, results)}
+                    android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, results)}
                     onLongPress={() => setActionsFor(item)}
                     style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
                     {item.thumbnailUrl ? (

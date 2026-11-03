@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet } from 'react-native';
 
+import { MATERIAL, ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { useAuth } from '@/lib/auth';
 
@@ -20,10 +21,11 @@ export function ProfileButton() {
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel="Your account and settings"
+      android_ripple={ripple('#FFFFFF40', true)}
       style={({ pressed }) => [
         styles.button,
         { experimental_backgroundImage: `linear-gradient(135deg, #FF4A63, #B3122B)` },
-        pressed && styles.pressed,
+        pressed && !MATERIAL && styles.pressed,
       ]}>
       <ThemedText style={styles.initial}>
         {initial}
@@ -34,6 +36,8 @@ export function ProfileButton() {
 
 const styles = StyleSheet.create({
   button: {
+    backgroundColor: '#D41E3A',
+    elevation: 2,
     width: SIZE,
     height: SIZE,
     borderRadius: SIZE / 2,

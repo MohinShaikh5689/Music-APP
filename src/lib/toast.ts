@@ -3,11 +3,13 @@
  * swipe - for actions whose result is otherwise out of sight, in the queue.
  * One at a time: a new one replaces whatever is showing.
  */
+import type { SymbolViewProps } from 'expo-symbols';
+
 export interface ToastMessage {
   id: number;
   text: string;
-  /** SF Symbol shown before the text. */
-  icon?: string;
+  /** Shown before the text: an SF Symbol on iOS, a Material Symbol on Android. */
+  icon?: SymbolViewProps['name'];
 }
 
 let current: ToastMessage | null = null;
@@ -17,7 +19,11 @@ const listeners = new Set<() => void>();
 
 const emit = () => listeners.forEach((listener) => listener());
 
-export function showToast(text: string, icon?: string, durationMs = 1800): void {
+export function showToast(
+  text: string,
+  icon?: SymbolViewProps['name'],
+  durationMs = 1800
+): void {
   current = { id: nextId++, text, icon };
   emit();
   if (timer) clearTimeout(timer);
