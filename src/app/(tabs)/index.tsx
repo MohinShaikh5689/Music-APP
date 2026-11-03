@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -51,6 +52,26 @@ const MAX_ARTIST_SHELVES = 6;
 const MAX_SIMILAR_ARTISTS = 20;
 /** Cards on the downloads shelf; playing one still queues every saved song. */
 const MAX_DOWNLOADED_SHELF = 30;
+/** Playlists shown on Home; the rest are a tap away in the Library. */
+const MAX_PLAYLIST_TILES = 8;
+const BRAND_GRADIENT = 'linear-gradient(120deg, #FF4A63, #B3122B)';
+
+/** "Good morning" and the rest, by the phone's clock. */
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 5) return 'Good night';
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  if (hour < 22) return 'Good evening';
+  return 'Good night';
+}
+
+/** "TUESDAY 3 NOVEMBER", in the phone's own language and order. */
+function todayLabel(): string {
+  return new Date()
+    .toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+    .toUpperCase();
+}
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -305,7 +326,16 @@ export default function HomeScreen() {
   const header = (
     <>
       <View style={styles.titleRow}>
-        <ThemedText style={styles.title}>Home</ThemedText>
+        {/* The day and a greeting for the hour, rather than the tab's name
+            over again - the tab bar already says where this is. */}
+        <View style={styles.titleText}>
+          <ThemedText type="smallBold" themeColor="textSecondary" style={styles.dateLine}>
+            {todayLabel()}
+          </ThemedText>
+          <ThemedText style={styles.title} numberOfLines={1}>
+            {greeting()}
+          </ThemedText>
+        </View>
         <View style={styles.titleActions}>
           {session && favourites.length ? (
             <Pressable
@@ -329,18 +359,30 @@ export default function HomeScreen() {
           and say nothing about why. Signing out is no longer a case to
           handle here: there is no way into the app without an account. */}
       {!favourites.length && !offline ? (
-        <Pressable
+        <PressableScale
           onPress={() => setPicking(true)}
-          style={({ pressed }) => [
-            styles.prompt,
-            { backgroundColor: theme.backgroundElement },
-            pressed && styles.pressed,
-          ]}>
-          <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            Choose a few and this page is built from them.
-          </ThemedText>
-        </Pressable>
+          scale={0.98}
+          style={[styles.prompt, { experimental_backgroundImage: BRAND_GRADIENT }]}>
+          <View style={styles.promptIcon}>
+            <SymbolView
+              name={{ ios: 'music.mic', android: 'person_search', web: 'person_search' }}
+              size={22}
+              tintColor="#FFFFFF"
+            />
+          </View>
+          <View style={styles.promptText}>
+            <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
+            <ThemedText type="small" style={styles.promptBody}>
+              Choose a few and this page is built around them.
+            </ThemedText>
+          </View>
+          <SymbolView
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={15}
+            weight="semibold"
+            tintColor="#FFFFFFCC"
+          />
+        </PressableScale>
       ) : null}
 
       {/* A grid rather than a shelf, and deliberately plain: these are the
@@ -349,8 +391,21 @@ export default function HomeScreen() {
           for them. The song count is gone with the big cover - you know
           what is in your own playlists. */}
       {playlists.length ? (
+        <View style={styles.sectionHeader}>
+          <ThemedText style={styles.sectionTitle}>Your playlists</ThemedText>
+          <Pressable
+            onPress={() => router.navigate('/library')}
+            hitSlop={10}
+            style={({ pressed }) => pressed && styles.pressed}>
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              See all
+            </ThemedText>
+          </Pressable>
+        </View>
+      ) : null}
+      {playlists.length ? (
         <View style={styles.playlistGrid}>
-          {playlists.map((playlist) => (
+          {playlists.slice(0, MAX_PLAYLIST_TILES).map((playlist) => (
             <PressableScale
               key={playlist.id}
               onPress={() =>
@@ -566,14 +621,54 @@ const styles = StyleSheet.create({
   },
   prompt: {
     marginHorizontal: Spacing.three,
-    borderRadius: Spacing.three,
+    marginTop: Spacing.two,
+    borderRadius: 18,
     padding: Spacing.three,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    overflow: 'hidden',
+  },
+  promptIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF2E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  promptText: {
+    flex: 1,
     gap: 2,
   },
   promptTitle: {
+    color: '#FFFFFF',
     fontSize: 17,
     lineHeight: 22,
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+  promptBody: {
+    color: '#FFFFFFD9',
+  },
+  titleText: {
+    flex: 1,
+  },
+  dateLine: {
+    fontSize: 12,
+    letterSpacing: 0.6,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.four,
+  },
+  sectionTitle: {
+    fontSize: 22,
+    letterSpacing: -0.4,
+    lineHeight: 28,
+    fontWeight: '700',
   },
   loader: {
     paddingVertical: Spacing.six,
@@ -626,7 +721,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     rowGap: Spacing.two,
     paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.two + 2,
   },
   playlistTile: {
     // Two to a line, the gap between them coming from the row's own spacing.
@@ -635,8 +730,8 @@ const styles = StyleSheet.create({
     width: '48.5%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Spacing.one + 2,
+    gap: Spacing.two + 2,
+    borderRadius: 10,
     overflow: 'hidden',
   },
   playlistTileArt: {

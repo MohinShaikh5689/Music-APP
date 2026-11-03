@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GlassSurface } from '@/components/glass-surface';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { SettingsRow, SettingsSection } from '@/components/settings-list';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -60,6 +61,7 @@ export default function YouScreen() {
   const haptics = useSyncExternalStore(subscribeToHaptics, getHapticsState, getHapticsState);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
   const [cleared, setCleared] = useState(false);
+  const [historyCleared, setHistoryCleared] = useState(false);
   const [crossfade, setCrossfade] = useState(getCrossfadeSeconds);
   const { isUpdatePending } = useUpdates();
   const [checking, setChecking] = useState(false);
@@ -95,56 +97,84 @@ export default function YouScreen() {
     if (!goAhead) return;
     clearHistory();
     clearStats();
-    setCleared(true);
+    setHistoryCleared(true);
   }, []);
+
+  const email = session?.user.email ?? '';
+  const initial = (email || '?').charAt(0).toUpperCase();
+  const since = session?.user.created_at
+    ? new Date(session.user.created_at).toLocaleDateString(undefined, {
+        month: 'long',
+        year: 'numeric',
+      })
+    : null;
 
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <ScrollView contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
           {/* Opened from the picture in the top corner of the tabs, as
               Apple Music's account page is, so it closes the same way. */}
-          <View style={styles.titleRow}>
-            <ThemedText style={styles.title}>You</ThemedText>
+          <View style={styles.topBar}>
             <Pressable
               onPress={() => router.back()}
               hitSlop={12}
               accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.done,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <ThemedText type="smallBold">Done</ThemedText>
+              accessibilityLabel="Close"
+              style={({ pressed }) => pressed && styles.pressed}>
+              <GlassSurface style={styles.close}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={15}
+                  weight="semibold"
+                  tintColor={theme.text}
+                />
+              </GlassSurface>
             </Pressable>
           </View>
-          {session?.user.email ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {session.user.email}
-            </ThemedText>
-          ) : null}
 
-          <Card title="Listening">
-            <View style={styles.figures}>
-              <Figure label="Songs" value={`${summary.songs}`} />
-              <Figure label="Plays" value={`${summary.plays}`} />
-              <Figure label="Hours" value={hours(summary.seconds)} />
+          <View style={styles.profile}>
+            <View style={styles.avatar}>
+              <ThemedText style={styles.avatarInitial}>{initial}</ThemedText>
             </View>
+            <ThemedText style={styles.email} numberOfLines={1}>
+              {email}
+            </ThemedText>
+            {since ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                Listening since {since}
+              </ThemedText>
+            ) : null}
+          </View>
+
+          <View style={styles.figures}>
+            <Figure icon="music.note" colour="#FF2D55" label="Songs" value={`${summary.songs}`} />
+            <Figure icon="play.fill" colour="#AF52DE" label="Plays" value={`${summary.plays}`} />
+            <Figure icon="clock.fill" colour="#FF9500" label="Hours" value={hours(summary.seconds)} />
+          </View>
+
+          <View style={styles.block}>
+            <ThemedText style={styles.blockTitle}>Most listened</ThemedText>
             {summary.topSongs.length ? (
-              <>
-                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.subhead}>
-                  Most listened
-                </ThemedText>
-                {summary.topSongs.map((entry) => (
+              <View style={[styles.listCard, { backgroundColor: theme.backgroundElement }]}>
+                {summary.topSongs.map((entry, index) => (
                   <Pressable
                     key={entry.track.videoId}
                     onPress={() => playTrack(entry.track).catch(() => {})}
-                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                    style={({ pressed }) => [
+                      styles.row,
+                      pressed && { backgroundColor: theme.backgroundSelected },
+                    ]}>
+                    <ThemedText themeColor="textSecondary" style={styles.rank}>
+                      {index + 1}
+                    </ThemedText>
                     <Image
                       transition={180}
                       source={{ uri: artworkUrl(entry.track.thumbnailUrl, THUMB_ART_PX) }}
                       contentFit="cover"
-                      style={[styles.art, { backgroundColor: theme.backgroundElement }]}
+                      style={[styles.art, { backgroundColor: theme.backgroundSelected }]}
                     />
                     <View style={styles.rowText}>
                       <ThemedText numberOfLines={1} style={styles.rowTitle}>
@@ -159,165 +189,168 @@ export default function YouScreen() {
                     </ThemedText>
                   </Pressable>
                 ))}
-              </>
+              </View>
             ) : (
-              <ThemedText type="small" themeColor="textSecondary">
-                Nothing counted yet. Play something.
-              </ThemedText>
+              <View style={[styles.empty, { backgroundColor: theme.backgroundElement }]}>
+                <SymbolView
+                  name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }}
+                  size={22}
+                  tintColor={theme.textSecondary}
+                />
+                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+                  Nothing counted yet. What you play shows up here.
+                </ThemedText>
+              </View>
             )}
 
             {summary.topArtists.length ? (
-              <>
-                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.subhead}>
-                  Most listened artists
-                </ThemedText>
-                <View style={styles.chips}>
-                  {summary.topArtists.map((entry) => (
-                    <View
-                      key={entry.artist}
-                      style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
-                      <ThemedText type="small" numberOfLines={1}>
-                        {entry.artist}
-                      </ThemedText>
-                      <ThemedText type="small" themeColor="textSecondary">
-                        {minutes(entry.seconds)}
+              <View style={styles.chips}>
+                {summary.topArtists.map((entry) => (
+                  <View
+                    key={entry.artist}
+                    style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
+                    <View style={[styles.chipDot, { backgroundColor: theme.accent }]}>
+                      <ThemedText style={styles.chipInitial}>
+                        {entry.artist.charAt(0).toUpperCase()}
                       </ThemedText>
                     </View>
-                  ))}
-                </View>
-              </>
+                    <ThemedText type="small" numberOfLines={1} style={styles.chipName}>
+                      {entry.artist}
+                    </ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {minutes(entry.seconds)}
+                    </ThemedText>
+                  </View>
+                ))}
+              </View>
             ) : null}
-          </Card>
+          </View>
 
-          <Card title="Downloads">
-            <Line
+          <SettingsSection
+            title="Downloads"
+            footer="Downloads are removed with the playlist they were saved for.">
+            <SettingsRow
+              icon={{ ios: 'arrow.down.circle.fill', android: 'download', web: 'download' }}
+              colour="#34C759"
               label={saved === 1 ? '1 song on this phone' : `${saved} songs on this phone`}
               value={size(bytes)}
             />
             {downloads.active.length ? (
-              <Line
+              <SettingsRow
+                icon={{ ios: 'icloud.and.arrow.down.fill', android: 'downloading', web: 'download' }}
+                colour="#0A84FF"
                 label="Downloading now"
                 value={
                   downloads.active.length === 1
                     ? downloads.active[0].title
                     : `${downloads.active.length} songs`
                 }
+                busy={false}
               />
             ) : null}
-            <ThemedText type="small" themeColor="textSecondary">
-              Downloads are removed from the playlist they were saved for.
-            </ThemedText>
-          </Card>
+          </SettingsSection>
 
-          <Card title="Playback">
+          <SettingsSection
+            title="Playback"
+            footer="Crossfade blends a song into the next when it ends on its own. Tap to change.">
             {/* One row that steps through the lengths, rather than a picker:
                 there are only a handful, and the value is right there. */}
-            <Pressable
+            <SettingsRow
+              icon={{ ios: 'arrow.triangle.merge', android: 'merge', web: 'merge' }}
+              colour="#FF9500"
+              label="Crossfade"
+              value={crossfade ? `${crossfade} sec` : 'Off'}
+              chevron={false}
               onPress={() => {
                 const at = CROSSFADE_CHOICES.indexOf(crossfade);
                 const next = CROSSFADE_CHOICES[(at + 1) % CROSSFADE_CHOICES.length];
                 setCrossfadeSeconds(next);
                 setCrossfade(next);
               }}
-              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
-              <Line label="Crossfade" value={crossfade ? `${crossfade} seconds` : 'Off'} />
-            </Pressable>
-            <ThemedText type="small" themeColor="textSecondary">
-              Fades a song out and the next one in when it ends on its own. Tap to change.
-            </ThemedText>
-          </Card>
-
-          <Card title="Music Haptics">
-            <Pressable
+            />
+            <SettingsRow
+              icon={{ ios: 'iphone.radiowaves.left.and.right', android: 'vibration', web: 'vibration' }}
+              colour="#FF2D55"
+              label="Music Haptics"
+              value={hapticsLabel(haptics) ?? 'Not available'}
               onPress={() => Linking.openSettings().catch(() => {})}
-              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
-              <Line
-                label={hapticsLabel(haptics) ?? 'Not available on this device'}
-                value="Settings"
-              />
-            </Pressable>
+            />
             {/* The escape hatch for a song that settled on the wrong code.
                 Forgetting it makes the next play look it up again from
                 nothing, which is the only way back once one is remembered. */}
-            <Pressable
+            <SettingsRow
+              icon={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
+              colour="#5E5CE6"
+              label={cleared ? 'Will look it up again' : 'Re-identify the playing song'}
+              value={playing ? playing.title : 'Nothing playing'}
+              chevron={false}
+              disabled={!playing}
               onPress={() => {
                 if (!playing) return;
                 forgetIsrc(playing.videoId);
                 setCleared(true);
               }}
-              disabled={!playing}
-              style={({ pressed }) => [
-                styles.tappable,
-                { opacity: playing ? 1 : 0.4 },
-                pressed && styles.pressed,
-              ]}>
-              <Line
-                label="Look up the playing song again"
-                value={playing ? playing.title : 'Nothing playing'}
-              />
-            </Pressable>
-          </Card>
+            />
+          </SettingsSection>
 
-          <Card title="Spotify">
-            <ThemedText type="small" themeColor="textSecondary">
-              {getSpotifyCredentials()
-                ? 'Keys saved. Whole playlists import, and songs are identified faster.'
-                : 'No keys. Imports stop at fifty songs and identifying falls to MusicBrainz.'}
-            </ThemedText>
-            <Pressable
+          <SettingsSection
+            title="Import"
+            footer={
+              getSpotifyCredentials()
+                ? 'Keys saved: whole playlists import, and songs are identified faster.'
+                : 'Without keys, imports stop at fifty songs and identifying falls to MusicBrainz.'
+            }>
+            <SettingsRow
+              icon={{ ios: 'square.and.arrow.down.fill', android: 'input', web: 'input' }}
+              colour="#1DB954"
+              label="Spotify keys"
+              value={getSpotifyCredentials() ? 'Saved' : 'Not set'}
               onPress={() => router.push('/library')}
-              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
-              <Line label="Set them in Library, under Import" value="Open" />
-            </Pressable>
-          </Card>
+            />
+          </SettingsSection>
 
-          <Card title="History">
-            <Pressable
-              onPress={onClear}
-              style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
-              <ThemedText style={{ color: theme.danger }}>Clear listening history</ThemedText>
-            </Pressable>
-            {cleared ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                Done.
-              </ThemedText>
-            ) : null}
-          </Card>
-
-          <Card title="About">
-            <Line label="Version" value={versionLabel()} />
+          <SettingsSection title="About">
+            <SettingsRow
+              icon={{ ios: 'info', android: 'info', web: 'info' }}
+              colour="#8E8E93"
+              label="Version"
+              value={versionLabel()}
+            />
             {updatesAvailable() ? (
-              <Pressable
+              <SettingsRow
+                icon={{ ios: 'arrow.down.app.fill', android: 'system_update', web: 'update' }}
+                colour="#0A84FF"
+                label={isUpdatePending ? 'Restart to update' : 'Check for updates'}
+                value={updateNote(updateOutcome)}
+                busy={checking}
+                chevron={false}
                 onPress={onUpdatePress}
-                disabled={checking}
-                style={({ pressed }) => [styles.tappable, pressed && styles.pressed]}>
-                <Line
-                  label={isUpdatePending ? 'Restart to update' : 'Check for updates'}
-                  value={checking ? 'Checking…' : updateNote(updateOutcome)}
-                />
-              </Pressable>
-            ) : null}
-          </Card>
-
-          <GlassSurface style={styles.signOut}>
-            <Pressable
-              onPress={() => signOut().catch(() => {})}
-              style={({ pressed }) => [styles.signOutFill, pressed && styles.pressed]}>
-              <SymbolView
-                name={{
-                  ios: 'rectangle.portrait.and.arrow.right',
-                  android: 'logout',
-                  web: 'logout',
-                }}
-                size={18}
-                tintColor={theme.danger}
-                fallback={<ThemedText style={{ color: theme.danger }}>⇥</ThemedText>}
               />
-              <ThemedText type="smallBold" style={{ color: theme.danger }}>
-                Sign out
-              </ThemedText>
-            </Pressable>
-          </GlassSurface>
+            ) : null}
+          </SettingsSection>
+
+          <SettingsSection>
+            <SettingsRow
+              icon={{ ios: 'trash.fill', android: 'delete', web: 'delete' }}
+              colour="#FF3B30"
+              label={historyCleared ? 'History cleared' : 'Clear listening history'}
+              destructive
+              chevron={false}
+              onPress={onClear}
+            />
+            <SettingsRow
+              icon={{
+                ios: 'rectangle.portrait.and.arrow.right',
+                android: 'logout',
+                web: 'logout',
+              }}
+              colour="#FF3B30"
+              label="Sign out"
+              destructive
+              chevron={false}
+              onPress={() => signOut().catch(() => {})}
+            />
+          </SettingsSection>
         </ScrollView>
       </SafeAreaView>
 
@@ -326,35 +359,28 @@ export default function YouScreen() {
   );
 }
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+function Figure({
+  icon,
+  colour,
+  label,
+  value,
+}: {
+  icon: string;
+  colour: string;
+  label: string;
+  value: string;
+}) {
   const theme = useTheme();
   return (
-    <View style={[styles.card, { backgroundColor: theme.backgroundElement + '66' }]}>
-      <ThemedText style={styles.cardTitle}>{title}</ThemedText>
-      {children}
-    </View>
-  );
-}
-
-function Figure({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.figure}>
-      <ThemedText style={styles.figureValue}>{value}</ThemedText>
+    <View style={[styles.figure, { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.figureIcon, { backgroundColor: colour + '2E' }]}>
+        <SymbolView name={icon as never} size={15} tintColor={colour} />
+      </View>
+      <ThemedText style={styles.figureValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </ThemedText>
       <ThemedText type="small" themeColor="textSecondary">
         {label}
-      </ThemedText>
-    </View>
-  );
-}
-
-function Line({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.line}>
-      <ThemedText style={styles.lineLabel} numberOfLines={2}>
-        {label}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-        {value}
       </ThemedText>
     </View>
   );
@@ -378,16 +404,6 @@ function size(bytes: number): string {
 }
 
 const styles = StyleSheet.create({
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  done: {
-    borderRadius: 999,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one + 2,
-  },
   container: {
     flex: 1,
   },
@@ -396,54 +412,107 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: Spacing.three,
-    gap: Spacing.three,
+    gap: Spacing.four,
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
   },
-  title: {
-    fontSize: 34,
-    letterSpacing: -0.8,
-    lineHeight: 41,
-    fontWeight: '800',
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
     paddingTop: Spacing.two,
+    marginBottom: -Spacing.four,
   },
-  card: {
-    borderRadius: Spacing.three,
-    padding: Spacing.three,
-    gap: Spacing.two,
+  close: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
-  cardTitle: {
-    fontSize: 18,
-    lineHeight: 24,
+  profile: {
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  avatar: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.two,
+    experimental_backgroundImage: 'linear-gradient(135deg, #FF4A63, #B3122B)',
+    shadowColor: '#FF2D4D',
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  avatarInitial: {
+    color: '#FFFFFF',
+    fontSize: 40,
+    lineHeight: 46,
     fontWeight: '700',
   },
-  subhead: {
-    paddingTop: Spacing.two,
+  email: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   figures: {
     flexDirection: 'row',
-    gap: Spacing.four,
+    gap: Spacing.two + 2,
   },
   figure: {
+    flex: 1,
+    borderRadius: 16,
+    padding: Spacing.three - 2,
     gap: 2,
+  },
+  figureIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.two,
   },
   figureValue: {
     fontSize: 26,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
     lineHeight: 32,
     fontWeight: '800',
+  },
+  block: {
+    gap: Spacing.two + 2,
+  },
+  blockTitle: {
+    fontSize: 22,
+    letterSpacing: -0.4,
+    lineHeight: 28,
+    fontWeight: '700',
+  },
+  listCard: {
+    borderRadius: 14,
+    overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
-    paddingVertical: Spacing.one,
+    gap: Spacing.three - 4,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  rank: {
+    width: 16,
+    textAlign: 'center',
+    fontWeight: '700',
   },
   art: {
-    width: 40,
-    height: 40,
-    borderRadius: Spacing.one + 2,
+    width: 44,
+    height: 44,
+    borderRadius: 8,
   },
   rowText: {
     flex: 1,
@@ -451,7 +520,16 @@ const styles = StyleSheet.create({
   rowTitle: {
     fontSize: 15,
     lineHeight: 20,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  empty: {
+    borderRadius: 14,
+    padding: Spacing.four,
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  emptyText: {
+    textAlign: 'center',
   },
   chips: {
     flexDirection: 'row',
@@ -461,43 +539,35 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one,
+    gap: Spacing.two,
     borderRadius: 999,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one + 2,
+    paddingLeft: 4,
+    paddingRight: Spacing.three,
+    paddingVertical: 4,
     maxWidth: '100%',
   },
-  line: {
-    flexDirection: 'row',
+  chipDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-    paddingVertical: Spacing.one,
+    justifyContent: 'center',
   },
-  lineLabel: {
-    flex: 1,
-    fontSize: 15,
-    lineHeight: 20,
+  chipInitial: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
   },
-  tappable: {
-    borderRadius: Spacing.two,
-  },
-  signOut: {
-    borderRadius: 999,
-    overflow: 'hidden',
-    alignSelf: 'center',
-  },
-  signOutFill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.five,
-    paddingVertical: Spacing.three,
+  chipName: {
+    flexShrink: 1,
+    fontWeight: '600',
   },
   pressed: {
     opacity: 0.6,
   },
 });
+
 
 function updateNote(outcome: UpdateCheckOutcome | null): string {
   switch (outcome) {
