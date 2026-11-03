@@ -95,7 +95,10 @@ export function SwipeToQueue({
   }));
 
   return (
-    <View>
+    // Stretched across, whatever the parent's alignment: on a page that
+    // centres its content, a wrapper the width of nothing collapsed the row
+    // inside it and its title with it.
+    <View style={styles.wrap}>
       <Animated.View
         pointerEvents="none"
         style={[styles.action, styles.left, { backgroundColor: theme.accent }, leftStyle]}>
@@ -124,6 +127,9 @@ export function SwipeToQueue({
 }
 
 const styles = StyleSheet.create({
+  wrap: {
+    alignSelf: 'stretch',
+  },
   action: {
     position: 'absolute',
     top: Spacing.one,
