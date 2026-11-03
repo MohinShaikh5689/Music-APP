@@ -17,7 +17,18 @@ jobs:
           haskell: true
           large-packages: true
           docker-images: true
-          swap-storage: true
+          # Kept: a release build of this app runs Gradle, the Kotlin
+          # compiler, CMake and the JS bundler at once, and without swap the
+          # runner ran out of memory and was shut down mid-build.
+          swap-storage: false
+
+      - name: 💾 Add swap
+        run: |
+          sudo fallocate -l 8G /extra-swapfile
+          sudo chmod 600 /extra-swapfile
+          sudo mkswap /extra-swapfile
+          sudo swapon /extra-swapfile
+          free -h
 
       - name: 🏗 Checkout Repository
         uses: actions/checkout@v4
@@ -72,14 +83,21 @@ jobs:
       #   two emulator x86 ABIs), which is most of a universal APK's size.
       # - useLegacyPackaging: native libraries are stored compressed in the
       #   APK instead of raw, at the cost of unpacking them once on install.
+      # Release lint is skipped: it is the hungriest task in the build and a
+      # preview APK does not need its verdict.
       - name: 👷 Build Release APK
         run: |
           cd android
           ./gradlew assembleRelease --no-daemon --max-workers=2 \
+            -x lintVitalRelease \
             -PreactNativeArchitectures=arm64-v8a \
-            -Pexpo.useLegacyPackaging=true
+            -Pexpo.useLegacyPackaging=true \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            "-Porg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
         env:
-          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g"
+          # The native libraries are compiled with CMake/Ninja, which would
+          # otherwise start a compiler per core on top of Gradle's workers.
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
 
       - name: 📏 Check APK size
         run: |
