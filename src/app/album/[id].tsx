@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -12,6 +12,7 @@ import { SkeletonTrackRows } from '@/components/skeleton';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ripple } from '@/lib/ripple';
+import { BackButton } from '@/components/back-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -374,22 +375,7 @@ onPress={() => playFrom(tracks, index)}
         )}
       </ScrollView>
 
-      <Pressable
-        onPress={() => router.back()}
-        hitSlop={12}
-        accessibilityLabel="Back"
-        style={({ pressed }) => [
-          styles.backButton,
-          { top: insets.top + Spacing.one, backgroundColor: theme.background + '80' },
-          pressed && styles.pressed,
-        ]}>
-        <SymbolView
-          name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-          size={20}
-          tintColor={theme.text}
-          fallback={<ThemedText>‹</ThemedText>}
-        />
-      </Pressable>
+      <BackButton top={insets.top + Spacing.one} />
 
       <TrackActionsSheet track={actionsFor} actions={actions} onClose={() => setActionsFor(null)} />
 

@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
@@ -9,6 +8,7 @@ import { ErrorBanner } from '@/components/error-banner';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PressableScale } from '@/components/pressable-scale';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { BackButton } from '@/components/back-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -186,21 +186,7 @@ export default function DownloadsPage() {
         )}
       />
 
-      <Pressable
-        onPress={() => router.back()}
-        hitSlop={12}
-        accessibilityLabel="Back"
-        style={({ pressed }) => [
-          styles.back,
-          { top: insets.top + Spacing.one, backgroundColor: theme.backgroundElement },
-          pressed && styles.pressed,
-        ]}>
-        <SymbolView
-          name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-          size={20}
-          tintColor={theme.text}
-        />
-      </Pressable>
+      <BackButton top={insets.top + Spacing.one} />
 
       <TrackActionsSheet track={actionsFor} actions={actions} onClose={() => setActionsFor(null)} />
 

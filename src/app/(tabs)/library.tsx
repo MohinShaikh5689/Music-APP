@@ -361,20 +361,24 @@ export default function LibraryScreen() {
               />
             </View>
             <ThemedText style={styles.dialogTitle}>New playlist</ThemedText>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              onSubmitEditing={onCreate}
-              autoFocus
-              placeholder="Give it a name"
-              placeholderTextColor={theme.textSecondary}
-              returnKeyType="done"
-              selectionColor={theme.accent}
-              style={[
-                styles.dialogInput,
-                { backgroundColor: theme.backgroundSelected, color: theme.text },
-              ]}
-            />
+            <GlassSurface style={styles.dialogField}>
+              <SymbolView
+                name={{ ios: 'pencil', android: 'edit', web: 'edit' }}
+                size={16}
+                tintColor={theme.textSecondary}
+              />
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                onSubmitEditing={onCreate}
+                autoFocus
+                placeholder="Give it a name"
+                placeholderTextColor={theme.textSecondary}
+                returnKeyType="done"
+                selectionColor={theme.accent}
+                style={[styles.dialogInput, { color: theme.text }]}
+              />
+            </GlassSurface>
             <View style={styles.dialogButtons}>
               <PressableScale
                 onPress={() => setNaming(false)}
@@ -735,11 +739,19 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     fontWeight: '700',
   },
-  dialogInput: {
+  dialogField: {
     alignSelf: 'stretch',
-    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two + 2,
+    borderRadius: 24,
     paddingHorizontal: Spacing.three,
     height: 48,
+    overflow: 'hidden',
+  },
+  dialogInput: {
+    flex: 1,
+    height: '100%',
     fontSize: 17,
   },
   dialogButtons: {

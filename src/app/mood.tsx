@@ -1,13 +1,13 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ErrorBanner } from '@/components/error-banner';
 import { ExploreShelfView, useShelfActions } from '@/components/explore-shelf';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SkeletonShelves } from '@/components/skeleton';
+import { BackButton } from '@/components/back-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -106,22 +106,7 @@ export default function MoodPage() {
           renderItem={({ item }) => <ExploreShelfView shelf={item} actions={actions} />}
         />
 
-        <Pressable
-          onPress={() => router.back()}
-          hitSlop={12}
-          accessibilityLabel="Back"
-          style={({ pressed }) => [
-            styles.back,
-            { top: insets.top + Spacing.one, backgroundColor: '#FFFFFF26' },
-            pressed && styles.pressed,
-          ]}>
-          <SymbolView
-            name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-            size={20}
-            tintColor={palette.text}
-            fallback={<ThemedText>‹</ThemedText>}
-          />
-        </Pressable>
+        <BackButton top={insets.top + Spacing.one} />
 
         <MiniPlayer hasTabBar={false} />
       </ThemedView>

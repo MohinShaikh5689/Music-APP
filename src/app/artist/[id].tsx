@@ -24,6 +24,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ripple } from '@/lib/ripple';
+import { BackButton } from '@/components/back-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -813,29 +814,7 @@ onPress={() => onSelectTrack(item, index, topSongs)}
 
       {/* Drawn over the artwork rather than in a header bar, which would sit
           above the hero and cut it off. */}
-      <Pressable
-        onPress={() => router.back()}
-        hitSlop={12}
-        accessibilityLabel="Back"
-        style={({ pressed }) => [
-          styles.backButton,
-          {
-            top: insets.top + Spacing.one,
-            backgroundColor: theme.background + '80',
-          },
-          pressed && styles.pressed,
-        ]}>
-        <SymbolView
-          name={{
-            ios: 'chevron.left',
-            android: 'chevron_left',
-            web: 'chevron_left',
-          }}
-          size={20}
-          tintColor={theme.text}
-          fallback={<ThemedText>‹</ThemedText>}
-        />
-      </Pressable>
+      <BackButton top={insets.top + Spacing.one} />
 
       <ArtistInfoSheet
         visible={showInfo}
