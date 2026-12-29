@@ -1,10 +1,12 @@
 import { Platform } from 'react-native';
 import TrackPlayer, {
+  AppKilledPlaybackBehavior,
   Capability,
   Event,
   IOSCategory,
   RepeatMode,
   State,
+  TrackType,
 } from 'react-native-track-player';
 import { API_BASE_URL } from './api';
 import { artworkUrl, FULL_ART_PX } from './artwork';
@@ -14,7 +16,7 @@ import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downl
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
 import { isOffline } from './network';
-import { getRadioTracks, resolveStream, type TrackSummary } from './music';
+import { fetchLyrics, getRadioTracks, resolveStream, type TrackSummary } from './music';
 import { shuffled } from './shuffle';
 
 let setupPromise: Promise<void> | null = null;
@@ -45,6 +47,10 @@ async function configurePlayer(): Promise<void> {
       // exactly when the switch is flipped, which is easy to mistake for
       // a broken stream.
       iosCategory: IOSCategory.Playback,
+      // Android only: pauses for a call or another app's audio, and carries on
+      // after a call. Off by default, which left the music playing over both.
+      // iOS interrupts the audio session itself.
+      autoHandleInterruptions: Platform.OS === 'android',
     });
   } catch (err) {
     // The native player outlives the JS bundle: Android keeps the playback
@@ -58,6 +64,10 @@ async function configurePlayer(): Promise<void> {
     if (!isAlreadyInitialized(err)) throw err;
   }
   await TrackPlayer.updateOptions({
+    android: {
+      // Swiping the app away from recents ends the music with it.
+      appKilledPlaybackBehavior: AppKilledPlaybackBehavior.StopPlaybackAndRemoveNotification,
+    },
     capabilities: [
       Capability.Play,
       Capability.Pause,
@@ -503,7 +513,13 @@ let playingLocal = false;
 /** What a play without a connection is refused with, for the screen to show. */
 const OFFLINE_MESSAGE = "You're offline. Only downloaded songs can play.";
 
-type Playable = { url: string; mimeType: string; local: boolean };
+type Playable = {
+  url: string;
+  mimeType: string;
+  local: boolean;
+  /** Set for HLS on Android, which picks its source by this and not by mime type. */
+  type?: TrackType;
+};
 
 /**
  * How long before the end the next song's stream is looked up.
@@ -662,21 +678,35 @@ function fadeInCurrentTrack(): void {
  * from a local file, given the extension to know it by, where it refuses the
  * same bytes from a bare remote URL.
  */
-async function resolvePlayableUrl(
-  track: TrackSummary
-): Promise<{ url: string; mimeType: string; local: boolean }> {
+async function resolvePlayableUrl(track: TrackSummary, preferHls = false): Promise<Playable> {
   const saved = localTrackUrl(track.videoId);
   if (saved) return { url: saved, mimeType: 'audio/mp4', local: true };
   if (isOffline()) throw new Error(OFFLINE_MESSAGE);
 
-  const ready = await takePrepared(track.videoId);
+  // A stream looked up ahead of time is a file URL on Android, which is the
+  // thing being avoided when HLS is asked for.
+  const ready = preferHls ? null : await takePrepared(track.videoId);
   if (ready) return ready;
-  return resolveRemote(track);
+  return resolveRemote(track, preferHls);
 }
 
-/** A song's stream off the network, in the form this platform's player takes. */
-async function resolveRemote(track: TrackSummary): Promise<Playable> {
-  const stream = await resolveStream(track.videoId, { hls: Platform.OS === 'ios' });
+/**
+ * A song's stream off the network, in the form this platform's player takes.
+ * `preferHls` is for Android, retrying a song whose file URL was refused; iOS
+ * always asks for HLS.
+ */
+async function resolveRemote(track: TrackSummary, preferHls = false): Promise<Playable> {
+  const androidHls = preferHls && Platform.OS === 'android';
+  const stream = await resolveStream(track.videoId, { hls: Platform.OS === 'ios' || androidHls });
+
+  if (androidHls && stream.hlsAudioUrl) {
+    return {
+      url: stream.hlsAudioUrl,
+      mimeType: 'application/vnd.apple.mpegurl',
+      local: false,
+      type: TrackType.HLS,
+    };
+  }
 
   // iOS prefers YouTube's own HLS audio playlist when there is one: the file
   // URL is cut off about a megabyte in on some phones (see resolveStream).
@@ -726,7 +756,13 @@ export function recoverFromPlaybackError(): Promise<boolean> {
       // A song that just failed while playing from disk is not asked to play
       // from disk again; the next resolve will reach for the network instead.
       if (playingLocal) noteLocalPlaybackFailed(track.videoId);
-      const { url, mimeType, local } = await resolvePlayableUrl(track);
+      // Android's first try is the file URL, so the first retry takes YouTube's
+      // HLS audio instead: asking for the same kind of URL again is refused
+      // again. Later retries alternate between the two.
+      const { url, mimeType, local, type } = await resolvePlayableUrl(
+        track,
+        recoveryAttempts % 2 === 1
+      );
       playingLocal = local;
       // Order matters. SwiftAudioEx watches AVPlayer's timeControlStatus and
       // treats a dip to .paused while playWhenReady is true and currentTime is
@@ -738,6 +774,7 @@ export function recoverFromPlaybackError(): Promise<boolean> {
       await TrackPlayer.pause();
       await TrackPlayer.load({
         url,
+        ...(type ? { type } : null),
         contentType: mimeType,
         // Extra fields survive on the Track and come back from
         // useActiveTrack(); the now playing screen needs this to fetch lyrics.
@@ -876,10 +913,25 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
     // After the load, never before it: loading resets the player and the reset
     // clears the Now Playing item, which would take the code with it.
     republishNowPlayingIsrc();
+    // Once the song is under way, so it never competes with the audio, and
+    // before anyone opens the player to look for them.
+    warmLyrics(track);
   } finally {
     resolving = false;
     publishQueue();
   }
+}
+
+/** Starts looking up a song's lyrics, so the panel and karaoke open with them. */
+function warmLyrics(track: TrackSummary): void {
+  if (isOffline()) return;
+  fetchLyrics({
+    videoId: track.videoId,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    durationSeconds: track.durationSeconds,
+  }).catch(() => {});
 }
 
 async function loadAndPlay(

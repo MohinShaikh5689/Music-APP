@@ -1,12 +1,14 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
+  Dimensions,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
@@ -19,12 +21,18 @@ import { ColorTint } from '@/components/color-tint';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 import { GlassSurface } from '@/components/glass-surface';
+import { PressableScale } from '@/components/pressable-scale';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { ripple } from '@/lib/ripple';
+import { BackButton } from '@/components/back-button';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { pagePalette } from '@/lib/player-palette';
 import { friendlyError } from '@/lib/friendly-error';
 import {
   artworkUrl,
@@ -49,7 +57,7 @@ import { shuffled } from '@/lib/shuffle';
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 /** The same centrepiece cover the playlist page uses. */
-const COVER = 240;
+const COVER = Math.min(240, Math.round(Dimensions.get('window').width * 0.62));
 /** Every song row is this tall, which is what lets a fold be compensated for. */
 const ROW_HEIGHT = 52 + Spacing.two * 2;
 
@@ -74,8 +82,9 @@ const ROW_STAGGER_MS = 26;
 const STAGGER_LIMIT = 8;
 
 export default function ArtistPage() {
-  const theme = useTheme();
+  const baseTheme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{
     id: string;
     name?: string;
@@ -101,6 +110,13 @@ export default function ArtistPage() {
   // piece of state cannot hold both.
   const [savingToPlaylist, setSavingToPlaylist] = useState<TrackSummary | null>(null);
   const [tint, setTint] = useState<string | null>(null);
+  /** Scrolled past the picture, when the title bar takes over the top. */
+  const [pastHero, setPastHero] = useState(false);
+  // The whole page in its artwork's colour, top to bottom, as BitChord does,
+  // rather than a wash that fades to black partway down. Light or dark
+  // setting aside, like the player: the page is the artwork's.
+  const palette = useMemo(() => (tint ? pagePalette(tint) : null), [tint]);
+  const theme = palette ?? baseTheme;
   // The colour runs from the picture to the end of the page, so it needs the
   // height of the whole scrollable content rather than a fixed distance.
   const [contentHeight, setContentHeight] = useState(0);
@@ -281,6 +297,7 @@ export default function ArtistPage() {
     <>
       <View style={styles.cover}>
         <Image
+          transition={180}
           source={{ uri: albumCover }}
           contentFit="cover"
           style={[styles.coverArt, { backgroundColor: theme.backgroundElement }]}
@@ -331,12 +348,7 @@ export default function ArtistPage() {
             { backgroundColor: theme.text, opacity: albumTracks?.length ? 1 : 0.4 },
             pressed && styles.pressed,
           ]}>
-          <SymbolView
-            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-            size={20}
-            tintColor={theme.background}
-            fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
-          />
+          <FilledIcon name="play" size={22} color={theme.background} />
           <ThemedText style={[styles.playLabel, { color: theme.background }]}>Play</ThemedText>
         </Pressable>
 
@@ -370,6 +382,7 @@ export default function ArtistPage() {
   // picture with a second list bolted beneath it.
   if (openAlbum) {
     return (
+      <ThemeOverride value={palette}>
       <ThemedView style={styles.container}>
         <ColorTint tint={tint} />
 
@@ -409,46 +422,49 @@ export default function ArtistPage() {
               )
             }
             renderItem={({ item, index }) => (
-              <Pressable
-                onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
-                onLongPress={() => setActionsFor(item)}
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                <ThemedText
-                  type="small"
-                  themeColor="textSecondary"
-                  style={styles.trackNumber}>
-                  {index + 1}
-                </ThemedText>
-                <View style={styles.rowText}>
-                  <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                    {item.title}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {item.artist}
-                  </ThemedText>
-                </View>
-                {formatDuration(item.durationSeconds) ? (
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {formatDuration(item.durationSeconds)}
-                  </ThemedText>
-                ) : null}
+              <SwipeToQueue track={item}>
                 <Pressable
-                  onPress={() => setActionsFor(item)}
-                  hitSlop={10}
-                  accessibilityLabel={`More options for ${item.title}`}
-                  style={({ pressed }) => pressed && styles.pressed}>
-                  <SymbolView
-                    name={{
-                      ios: 'ellipsis',
-                      android: 'more_horiz',
-                      web: 'more_horiz',
-                    }}
-                    size={18}
-                    tintColor={theme.textSecondary}
-                    fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
-                  />
+                  android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
+                  onLongPress={() => setActionsFor(item)}
+                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                  <ThemedText
+                    type="small"
+                    themeColor="textSecondary"
+                    style={styles.trackNumber}>
+                    {index + 1}
+                  </ThemedText>
+                  <View style={styles.rowText}>
+                    <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                      {item.title}
+                    </ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                      {item.artist}
+                    </ThemedText>
+                  </View>
+                  {formatDuration(item.durationSeconds) ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {formatDuration(item.durationSeconds)}
+                    </ThemedText>
+                  ) : null}
+                  <Pressable
+                    onPress={() => setActionsFor(item)}
+                    hitSlop={10}
+                    accessibilityLabel={`More options for ${item.title}`}
+                    style={({ pressed }) => pressed && styles.pressed}>
+                    <SymbolView
+                      name={{
+                        ios: 'ellipsis',
+                        android: 'more_horiz',
+                        web: 'more_horiz',
+                      }}
+                      size={18}
+                      tintColor={theme.textSecondary}
+                      fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                    />
+                  </Pressable>
                 </Pressable>
-              </Pressable>
+              </SwipeToQueue>
             )}
           />
         </View>
@@ -467,21 +483,31 @@ export default function ArtistPage() {
 
         <MiniPlayer hasTabBar={false} />
       </ThemedView>
+      </ThemeOverride>
     );
   }
 
   return (
+    <ThemeOverride value={palette}>
     <ThemedView style={styles.container}>
       <ScrollView
         ref={scrollRef}
         showsVerticalScrollIndicator={false}
         onScroll={(event) => {
           scrollOffset.current = event.nativeEvent.contentOffset.y;
+          const past = scrollOffset.current > width * 0.62;
+          if (past !== pastHero) setPastHero(past);
         }}
         scrollEventThrottle={16}
         onContentSizeChange={(_width, height) => setContentHeight(height)}
         contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-        <ArtworkHeader uri={heroUri} tint={tint} pageHeight={contentHeight} />
+        {/* Dissolves straight into the page's own colour, so the picture
+            and the page below it are one surface. */}
+        <ArtworkHeader
+          uri={heroUri}
+          tint={palette?.background ?? tint}
+          pageHeight={contentHeight}
+        />
 
         <View style={styles.body}>
           <ThemedText style={styles.name} numberOfLines={2}>
@@ -518,16 +544,7 @@ export default function ArtistPage() {
                 { backgroundColor: theme.text },
                 pressed && styles.pressed,
               ]}>
-              <SymbolView
-                name={{
-                  ios: 'play.fill',
-                  android: 'play_arrow',
-                  web: 'play_arrow',
-                }}
-                size={34}
-                tintColor={theme.background}
-                fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
-              />
+              <FilledIcon name="play" size={36} color={theme.background} />
             </Pressable>
 
             <Pressable
@@ -561,6 +578,7 @@ export default function ArtistPage() {
                 onPress={() => setOpenAlbum(latest)}
                 style={({ pressed }) => [styles.latestInner, pressed && styles.pressed]}>
                 <Image
+                  transition={180}
                   source={{
                     uri: artworkUrl(latest.thumbnailUrl ?? params.thumbnailUrl, THUMB_ART_PX),
                   }}
@@ -608,31 +626,35 @@ export default function ArtistPage() {
                               )
                         }
                         exiting={index < PREVIEW_ROWS ? undefined : FadeOut.duration(FOLD_MS)}>
-                        <Pressable
-                          onPress={() => onSelectTrack(item, index, topSongs)}
-                          onLongPress={() => setActionsFor(item)}
-                          style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                          <Image
-                            source={{
-                              uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
-                            }}
-                            contentFit="cover"
-                            style={styles.rowArt}
-                          />
-                          <View style={styles.rowText}>
-                            <ThemedText numberOfLines={1} style={styles.rowTitle}>
-                              {item.title}
-                            </ThemedText>
-                            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                              {item.album ?? item.artist}
-                            </ThemedText>
-                          </View>
-                          {formatDuration(item.durationSeconds) ? (
-                            <ThemedText type="small" themeColor="textSecondary">
-                              {formatDuration(item.durationSeconds)}
-                            </ThemedText>
-                          ) : null}
-                        </Pressable>
+                        <SwipeToQueue track={item}>
+                          <Pressable
+                            android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, topSongs)}
+                            onLongPress={() => setActionsFor(item)}
+                            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                            <Image
+                              transition={180}
+                              source={{
+                                uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
+                              }}
+                              contentFit="cover"
+                              style={styles.rowArt}
+                            />
+                            <View style={styles.rowText}>
+                              <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                                {item.title}
+                              </ThemedText>
+                              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                                {item.album ?? item.artist}
+                              </ThemedText>
+                            </View>
+                            {formatDuration(item.durationSeconds) ? (
+                              <ThemedText type="small" themeColor="textSecondary">
+                                {formatDuration(item.durationSeconds)}
+                              </ThemedText>
+                            ) : null}
+                          </Pressable>
+                        </SwipeToQueue>
                       </Animated.View>
                     ))}
                   </Animated.View>
@@ -677,11 +699,12 @@ export default function ArtistPage() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.albumRow}>
                 {restOfAlbums.map((item) => (
-                  <Pressable
+                  <PressableScale
                     key={item.id}
                     onPress={() => setOpenAlbum(item)}
-                    style={({ pressed }) => [styles.albumCard, pressed && styles.pressed]}>
+                    style={styles.albumCard}>
                     <Image
+                      transition={180}
                       source={{
                         uri: artworkUrl(item.thumbnailUrl ?? params.thumbnailUrl, THUMB_ART_PX),
                       }}
@@ -696,7 +719,7 @@ export default function ArtistPage() {
                         {item.subtitle}
                       </ThemedText>
                     ) : null}
-                  </Pressable>
+                  </PressableScale>
                 ))}
               </ScrollView>
             </>
@@ -710,7 +733,7 @@ export default function ArtistPage() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.albumRow}>
                 {similarArtists.map((item) => (
-                  <Pressable
+                  <PressableScale
                     key={item.id}
                     // Pushed rather than replaced: someone following a chain of
                     // suggestions expects back to walk it in reverse.
@@ -724,8 +747,9 @@ export default function ArtistPage() {
                         },
                       })
                     }
-                    style={({ pressed }) => [styles.artistCard, pressed && styles.pressed]}>
+                    style={styles.artistCard}>
                     <Image
+                      transition={180}
                       source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
                       contentFit="cover"
                       style={[styles.artistArt, { backgroundColor: theme.backgroundElement }]}
@@ -745,7 +769,7 @@ export default function ArtistPage() {
                         {item.subtitle}
                       </ThemedText>
                     ) : null}
-                  </Pressable>
+                  </PressableScale>
                 ))}
               </ScrollView>
             </>
@@ -753,31 +777,32 @@ export default function ArtistPage() {
         </View>
       </ScrollView>
 
+      {/* Once the picture has scrolled away, a bar in the page's colour
+          takes the top, so the list never runs under the clock and the back
+          button, and the name stays in sight. */}
+      {pastHero ? (
+        <Animated.View
+          entering={FadeIn.duration(180)}
+          exiting={FadeOut.duration(140)}
+          pointerEvents="none"
+          style={[
+            styles.titleBar,
+            {
+              height: insets.top + 52,
+              paddingTop: insets.top,
+              backgroundColor: theme.background + 'F2',
+              borderBottomColor: theme.text + '14',
+            },
+          ]}>
+          <ThemedText numberOfLines={1} style={styles.titleBarText}>
+            {artistName}
+          </ThemedText>
+        </Animated.View>
+      ) : null}
+
       {/* Drawn over the artwork rather than in a header bar, which would sit
           above the hero and cut it off. */}
-      <Pressable
-        onPress={() => router.back()}
-        hitSlop={12}
-        accessibilityLabel="Back"
-        style={({ pressed }) => [
-          styles.backButton,
-          {
-            top: insets.top + Spacing.one,
-            backgroundColor: theme.background + '80',
-          },
-          pressed && styles.pressed,
-        ]}>
-        <SymbolView
-          name={{
-            ios: 'chevron.left',
-            android: 'chevron_left',
-            web: 'chevron_left',
-          }}
-          size={20}
-          tintColor={theme.text}
-          fallback={<ThemedText>‹</ThemedText>}
-        />
-      </Pressable>
+      <BackButton top={insets.top + Spacing.one} />
 
       <ArtistInfoSheet
         visible={showInfo}
@@ -790,12 +815,28 @@ export default function ArtistPage() {
 
       <MiniPlayer hasTabBar={false} />
     </ThemedView>
+    </ThemeOverride>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  titleBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 64,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  titleBarText: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
   },
   content: {
     alignSelf: 'center',
@@ -820,6 +861,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 34,
+    letterSpacing: -0.8,
     lineHeight: 41,
     fontWeight: '800',
     textAlign: 'center',
@@ -862,6 +904,7 @@ const styles = StyleSheet.create({
   },
   albumName: {
     fontSize: 26,
+    letterSpacing: -0.5,
     lineHeight: 32,
     fontWeight: '800',
     textAlign: 'center',
@@ -869,6 +912,7 @@ const styles = StyleSheet.create({
   },
   albumCount: {
     fontSize: 20,
+    letterSpacing: -0.3,
     lineHeight: 26,
     fontWeight: '600',
     textAlign: 'center',
@@ -890,7 +934,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.two,
     borderRadius: 999,
-    minWidth: 180,
+    // Gives way on a narrow screen, where the row would run off both edges.
+    width: 180,
+    flexShrink: 1,
     height: 52,
   },
   playLabel: {
@@ -943,6 +989,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 22,
+    letterSpacing: -0.3,
     lineHeight: 28,
     fontWeight: '700',
     paddingBottom: Spacing.two,

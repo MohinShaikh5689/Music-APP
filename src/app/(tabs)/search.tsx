@@ -11,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState } from 'react-native-track-player';
 
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
@@ -21,10 +21,13 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
+import { ProfileButton } from '@/components/profile-button';
+import { SwipeToQueue } from '@/components/swipe-to-queue';
+import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { friendlyError, playbackErrorText } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
@@ -34,7 +37,7 @@ import { shareTrack } from '@/lib/share';
 import {
   getSearchSuggestions,
   searchArtists,
-  searchTracks,
+  searchSongs,
   type ArtistSummary,
   type TrackSummary,
 } from '@/lib/music';
@@ -61,6 +64,10 @@ const SEARCH_BAR_HEIGHT = 40;
  * one request rather than one per letter.
  */
 const SUGGEST_DELAY_MS = 250;
+/** A longer pause for songs, which are a heavier request than suggestions. */
+const LIVE_SONGS_DELAY_MS = 450;
+/** Songs shown over the suggestions while typing. */
+const MAX_LIVE_SONGS = 4;
 
 const SCOPES = [
   { key: 'songs', label: 'Songs' },
@@ -133,7 +140,7 @@ export default function SearchScreen() {
         if (searchScope === 'artists') {
           setArtists(await searchArtists(trimmed));
         } else {
-          setResults(await searchTracks(trimmed));
+          setResults(await searchSongs(trimmed));
         }
       } catch (err) {
         setError(friendlyError(err, 'Search failed'));
@@ -188,6 +195,35 @@ export default function SearchScreen() {
     };
   }, [typed, typing]);
   const suggestions = typing && suggestionsFor?.text === typed ? suggestionsFor.items : [];
+
+  // The songs themselves, while still typing: the one being looked for is
+  // usually there after a word or two, with no need to press search.
+  const [liveFor, setLiveFor] = useState<{ text: string; items: TrackSummary[] } | null>(null);
+  useEffect(() => {
+    if (!typing || scope !== 'songs' || typed.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      searchSongs(typed)
+        .then((items) => {
+          if (!cancelled) setLiveFor({ text: typed, items });
+        })
+        .catch(() => {
+          // Pressing search still works, and reports its own errors.
+        });
+    }, LIVE_SONGS_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [typed, typing, scope]);
+  // Kept through the next few letters rather than blinking away on each one.
+  const liveSongs =
+    typing &&
+    scope === 'songs' &&
+    liveFor &&
+    (typed.startsWith(liveFor.text) || liveFor.text.startsWith(typed))
+      ? liveFor.items
+      : [];
 
   const onSelectTrack = useCallback(
     async (track: TrackSummary, index: number, queueTracks: TrackSummary[]) => {
@@ -266,94 +302,56 @@ export default function SearchScreen() {
   // the list runs to the bottom of the screen and scrolls behind them, and
   // only its *content* is padded so the last row can still be scrolled up.
   const listBottomPadding = useListBottomPadding();
+  const insets = useSafeAreaInsets();
+  /** The fixed header's height, which the lists start below. */
+  const [headerHeight, setHeaderHeight] = useState(180);
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <ThemedText style={styles.title}>Search</ThemedText>
-
-        <GlassSurface style={styles.searchBar}>
-          <SymbolView
-            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={17}
-            tintColor={theme.textSecondary}
-            fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
-          />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => runSearch()}
-            placeholder="Songs, artists"
-            placeholderTextColor={theme.textSecondary}
-            returnKeyType="search"
-            clearButtonMode="never"
-            style={[styles.input, { color: theme.text }]}
-          />
-          {loading ? (
-            <ActivityIndicator size="small" color={theme.textSecondary} />
-          ) : query.length > 0 ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
-              <SymbolView
-                name={{
-                  ios: 'xmark.circle.fill',
-                  android: 'cancel',
-                  web: 'cancel',
-                }}
-                size={17}
-                tintColor={theme.textSecondary}
-                fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
-              />
-            </Pressable>
-          ) : null}
-        </GlassSurface>
-
-        <OfflineBanner />
-
-        <ErrorBanner
-          message={displayedError}
-          // Only a search that failed can be tried again from here; a song that
-          // did not play is retried by playing it.
-          onRetry={error && !playbackErrorMessage && typed ? () => runSearch() : undefined}
-        />
-
-        {/* One pill rather than two chips. These are two states of one
-            choice, not two separate things to switch on, and a single track
-            with the answer sitting inside it says that where a pair of
-            buttons with a gap between them does not. */}
-        <GlassSurface style={styles.scopePill}>
-          <View style={styles.scopeTrack}>
-            {SCOPES.map((option) => {
-              const selected = option.key === scope;
-              return (
-                <Pressable
-                  key={option.key}
-                  onPress={() => onSelectScope(option.key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.scopeSegment,
-                    selected && { backgroundColor: theme.accent },
-                    pressed && styles.pressed,
-                  ]}>
-                  <ThemedText
-                    type="smallBold"
-                    style={{ color: selected ? theme.accentText : theme.text }}>
-                    {option.label}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
-        </GlassSurface>
-
+      {/* No top edge here: the fixed header below takes the status bar's
+          height itself, and the lists start under the header. */}
+      <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
         {/* An empty field is someone about to search, and most searches are
             ones made before - so that is when the last few are offered. */}
-        {suggestions.length ? (
+        {suggestions.length || liveSongs.length ? (
           <FlatList
             data={suggestions}
+            ListHeaderComponent={
+              liveSongs.length ? (
+                <View>
+                  {liveSongs.slice(0, MAX_LIVE_SONGS).map((item, index) => (
+                    <Pressable
+                      key={item.videoId}
+                      android_ripple={ripple(theme.text + '1F')}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setRecent(rememberSearch(typed));
+                        onSelectTrack(item, index, liveSongs);
+                      }}
+                      onLongPress={() => setActionsFor(item)}
+                      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                      <Image
+                        source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                        contentFit="cover"
+                        style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
+                      />
+                      <View style={styles.rowText}>
+                        <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                          {item.title}
+                        </ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                          {item.artist}
+                        </ThemedText>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null
+            }
             keyExtractor={(item) => item}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             renderItem={({ item }) => (
               <Pressable
@@ -390,7 +388,8 @@ export default function SearchScreen() {
             data={recent}
             keyExtractor={(item) => item}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ListHeaderComponent={
               <View style={styles.recentHeader}>
@@ -441,7 +440,8 @@ export default function SearchScreen() {
             data={artists}
             keyExtractor={(item) => item.id}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={() => (
               <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
@@ -480,7 +480,8 @@ export default function SearchScreen() {
             data={results}
             keyExtractor={(item) => item.videoId}
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: listBottomPadding }}
+            contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}
+            scrollIndicatorInsets={{ top: headerHeight }}
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={() => (
               <View style={[styles.separator, { backgroundColor: theme.backgroundSelected }]} />
@@ -502,56 +503,147 @@ export default function SearchScreen() {
               const isActive = activeTrack?.videoId === item.videoId;
               const duration = formatDuration(item.durationSeconds);
               return (
-                <Pressable
-                  onPress={() => onSelectTrack(item, index, results)}
-                  onLongPress={() => setActionsFor(item)}
-                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-                  {item.thumbnailUrl ? (
-                    <Image
-                      source={{
-                        uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
-                      }}
-                      contentFit="cover"
-                      style={styles.thumbnail}
-                    />
-                  ) : (
-                    <View
-                      style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
-                    />
-                  )}
-                  <View style={styles.rowText}>
-                    <ThemedText
-                      numberOfLines={1}
-                      style={styles.rowTitle}
-                      themeColor={isActive ? 'accent' : 'text'}>
-                      {item.title}
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                      {item.album ? `${item.artist} · ${item.album}` : item.artist}
-                    </ThemedText>
-                  </View>
-                  {duration && (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {duration}
-                    </ThemedText>
-                  )}
+                <SwipeToQueue track={item}>
                   <Pressable
-                    onPress={() => setActionsFor(item)}
-                    hitSlop={10}
-                    accessibilityLabel={`More options for ${item.title}`}
-                    style={({ pressed }) => pressed && styles.pressed}>
-                    <SymbolView
-                      name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
-                      size={18}
-                      tintColor={theme.textSecondary}
-                      fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
-                    />
+                    android_ripple={ripple(theme.text + '1F')}
+onPress={() => onSelectTrack(item, index, results)}
+                    onLongPress={() => setActionsFor(item)}
+                    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                    {item.thumbnailUrl ? (
+                      <Image
+                        transition={180}
+                        source={{
+                          uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX),
+                        }}
+                        contentFit="cover"
+                        style={styles.thumbnail}
+                      />
+                    ) : (
+                      <View
+                        style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
+                      />
+                    )}
+                    <View style={styles.rowText}>
+                      <ThemedText
+                        numberOfLines={1}
+                        style={styles.rowTitle}
+                        themeColor={isActive ? 'accent' : 'text'}>
+                        {item.title}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                        {item.album ? `${item.artist} · ${item.album}` : item.artist}
+                      </ThemedText>
+                    </View>
+                    {duration && (
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {duration}
+                      </ThemedText>
+                    )}
+                    <Pressable
+                      onPress={() => setActionsFor(item)}
+                      hitSlop={10}
+                      accessibilityLabel={`More options for ${item.title}`}
+                      style={({ pressed }) => pressed && styles.pressed}>
+                      <SymbolView
+                        name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+                        size={18}
+                        tintColor={theme.textSecondary}
+                        fallback={<ThemedText themeColor="textSecondary">...</ThemedText>}
+                      />
+                    </Pressable>
                   </Pressable>
-                </Pressable>
+                </SwipeToQueue>
               );
             }}
           />
         )}
+        {/* Over the list rather than above it. iOS shrinks the tab bar as
+            the page scrolls only when a scroll view is the first thing in
+            it; with the field above the list it never saw one. Fixed, so
+            the field keeps the keyboard as the results change beneath it. */}
+        <View
+          onLayout={(event) => setHeaderHeight(Math.round(event.nativeEvent.layout.height))}
+          style={[styles.fixedHeader, { paddingTop: insets.top, backgroundColor: theme.background }]}>
+          <View style={styles.titleRow}>
+            <ThemedText style={styles.title}>Search</ThemedText>
+            <ProfileButton />
+          </View>
+
+          <GlassSurface style={styles.searchBar}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={17}
+              tintColor={theme.textSecondary}
+              fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
+            />
+            <TextInput
+              maxFontSizeMultiplier={MaxFontScale}
+              value={query}
+              onChangeText={setQuery}
+              onSubmitEditing={() => runSearch()}
+              placeholder="Songs, artists"
+              placeholderTextColor={theme.textSecondary}
+              returnKeyType="search"
+              clearButtonMode="never"
+              style={[styles.input, { color: theme.text }]}
+            />
+            {loading ? (
+              <ActivityIndicator size="small" color={theme.textSecondary} />
+            ) : query.length > 0 ? (
+              <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+                <SymbolView
+                  name={{
+                    ios: 'xmark.circle.fill',
+                    android: 'cancel',
+                    web: 'cancel',
+                  }}
+                  size={17}
+                  tintColor={theme.textSecondary}
+                  fallback={<ThemedText themeColor="textSecondary">✕</ThemedText>}
+                />
+              </Pressable>
+            ) : null}
+          </GlassSurface>
+
+          <OfflineBanner />
+
+          <ErrorBanner
+            message={displayedError}
+            // Only a search that failed can be tried again from here; a song that
+            // did not play is retried by playing it.
+            onRetry={error && !playbackErrorMessage && typed ? () => runSearch() : undefined}
+          />
+
+          {/* One pill rather than two chips. These are two states of one
+              choice, not two separate things to switch on, and a single track
+              with the answer sitting inside it says that where a pair of
+              buttons with a gap between them does not. */}
+          <GlassSurface style={styles.scopePill}>
+            <View style={styles.scopeTrack}>
+              {SCOPES.map((option) => {
+                const selected = option.key === scope;
+                return (
+                  <Pressable
+                    key={option.key}
+                    onPress={() => onSelectScope(option.key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={({ pressed }) => [
+                      styles.scopeSegment,
+                      selected && { backgroundColor: theme.accent },
+                      pressed && styles.pressed,
+                    ]}>
+                    <ThemedText
+                      type="smallBold"
+                      style={{ color: selected ? theme.accentText : theme.text }}>
+                      {option.label}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GlassSurface>
+        </View>
       </SafeAreaView>
 
       <TrackActionsSheet
@@ -572,6 +664,20 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  fixedHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   container: {
     flex: 1,
   },
@@ -585,6 +691,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 32,
+    letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
     paddingTop: Spacing.two,

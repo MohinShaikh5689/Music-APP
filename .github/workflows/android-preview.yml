@@ -17,7 +17,18 @@ jobs:
           haskell: true
           large-packages: true
           docker-images: true
-          swap-storage: true
+          # Kept: a release build of this app runs Gradle, the Kotlin
+          # compiler, CMake and the JS bundler at once, and without swap the
+          # runner ran out of memory and was shut down mid-build.
+          swap-storage: false
+
+      - name: 💾 Add swap
+        run: |
+          sudo fallocate -l 8G /extra-swapfile
+          sudo chmod 600 /extra-swapfile
+          sudo mkswap /extra-swapfile
+          sudo swapon /extra-swapfile
+          free -h
 
       - name: 🏗 Checkout Repository
         uses: actions/checkout@v4
@@ -34,8 +45,27 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: 🤖 Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # No setup-android step: the Ubuntu runner already has the SDK at
+      # $ANDROID_HOME, and setup-android@v3 now fails trying to install the
+      # long-gone "tools" package, which is what broke every earlier run.
+      - name: 🤖 Check Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" | tail -3
+
+      # The app refuses to start without these, and they are baked in when the
+      # JavaScript is bundled, so a missing one stops the build here.
+      - name: 🔑 Write .env
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY as repository secrets."
+            exit 1
+          fi
+          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\nEXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' \
+            "$EXPO_PUBLIC_SUPABASE_URL" "$EXPO_PUBLIC_SUPABASE_ANON_KEY" > .env
 
       - name: 📦 Install Dependencies
         run: npm install
@@ -61,12 +91,38 @@ jobs:
       - name: 🔧 Grant Gradle Permission
         run: chmod +x android/gradlew
 
+      # Kept under 50 MB:
+      # - arm64-v8a only: every Android phone from about 2017 on. The default
+      #   builds every native library four times over (also 32-bit ARM and
+      #   two emulator x86 ABIs), which is most of a universal APK's size.
+      # - useLegacyPackaging: native libraries are stored compressed in the
+      #   APK instead of raw, at the cost of unpacking them once on install.
+      # Release lint is skipped: it is the hungriest task in the build and a
+      # preview APK does not need its verdict.
       - name: 👷 Build Release APK
         run: |
           cd android
-          ./gradlew assembleRelease --no-daemon --max-workers=2
+          ./gradlew assembleRelease --no-daemon --max-workers=2 \
+            -x lintVitalRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Pexpo.useLegacyPackaging=true \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            "-Porg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
         env:
-          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2g"
+          # The native libraries are compiled with CMake/Ninja, which would
+          # otherwise start a compiler per core on top of Gradle's workers.
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+
+      - name: 📏 Check APK size
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          BYTES=$(stat -c %s "$APK")
+          echo "APK size: $((BYTES / 1024 / 1024)) MB ($BYTES bytes)"
+          echo "### APK size: $((BYTES / 1024 / 1024)) MB" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BYTES" -gt $((50 * 1024 * 1024)) ]; then
+            echo "::error::APK is over 50 MB"
+            exit 1
+          fi
 
       - name: 📤 Upload APK
         uses: actions/upload-artifact@v4

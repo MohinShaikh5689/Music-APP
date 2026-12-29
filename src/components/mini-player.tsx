@@ -1,6 +1,5 @@
 import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,11 +12,18 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { State, usePlaybackState, useProgress } from 'react-native-track-player';
 
-import { GlassSurface } from '@/components/glass-surface';
+import { NativeTabs } from 'expo-router/unstable-native-tabs';
+
+import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { NowPlayingScreen } from '@/components/now-playing-screen';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { averageArtworkColor } from '@/lib/artwork-color';
+import { playerPalette } from '@/lib/player-palette';
+import { lightFeedback } from '@/lib/haptics';
+import { openNowPlaying } from '@/lib/now-playing-visibility';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
 import {
   getQueueSnapshot,
@@ -27,6 +33,15 @@ import {
   togglePlayback,
   trustedDuration,
 } from '@/lib/player';
+
+/**
+ * Whether the tabs carry the mini player docked in the tab bar, as Apple
+ * Music does on iOS 26 and later: the system's own bottom accessory, glass
+ * and all, which shrinks into the bar alongside it on scroll. Everywhere else
+ * - Android, older iOS, and the pushed pages that cover the tab bar - it is
+ * the floating bar below.
+ */
+export const DOCKED_MINI_PLAYER = Platform.OS === 'ios' && supportsLiquidGlass;
 
 const MINI_ART_SIZE = 44;
 export const MINI_PLAYER_HEIGHT = MINI_ART_SIZE + Spacing.two * 2;
@@ -64,7 +79,8 @@ export function useTabClearance(hasTabBar = true): number {
 export function useListBottomPadding(hasTabBar = true): number {
   const clearance = useTabClearance(hasTabBar);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
-  const active = !!queue.tracks[queue.index];
+  // Docked, the bar is part of the tab bar and UIKit counts it in the inset.
+  const active = !!queue.tracks[queue.index] && !(DOCKED_MINI_PLAYER && hasTabBar);
   return clearance + (active ? MINI_PLAYER_HEIGHT + MINI_PLAYER_GAP * 2 : MINI_PLAYER_GAP);
 }
 
@@ -75,7 +91,7 @@ export function useListBottomPadding(hasTabBar = true): number {
  * which it is.
  */
 export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
-  const theme = useTheme();
+  const baseTheme = useTheme();
   const clearance = useTabClearance(hasTabBar);
   const [playerVisible, setPlayerVisible] = useState(false);
   const playbackState = usePlaybackState();
@@ -94,6 +110,7 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
   /** How far the title has been swiped sideways, in points. */
   const swipeX = useSharedValue(0);
   const skip = useCallback((forward: boolean) => {
+    lightFeedback();
     (forward ? skipToNextTrack() : skipToPreviousTrack()).catch(() => {});
   }, []);
 
@@ -137,12 +154,31 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
     opacity: 1 - Math.min(Math.abs(swipeX.value) / SWIPE_TRAVEL, 1) * 0.6,
   }));
 
-  if (!track) return null;
+  // Android has no glass to pick up the page's colours, and a flat grey bar in
+  // its place. It takes the cover's own colour instead, as the player it opens.
+  const cover = artworkUrl(track?.thumbnailUrl, THUMB_ART_PX);
+  const [tintFor, setTintFor] = useState<{ cover: string; colour: string | null } | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !cover) return;
+    let cancelled = false;
+    averageArtworkColor(cover).then((colour) => {
+      if (!cancelled) setTintFor({ cover, colour });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cover]);
+  const colour = tintFor?.cover === cover ? tintFor?.colour : null;
+  const palette = useMemo(() => (colour ? playerPalette(colour) : null), [colour]);
+  const theme = palette ?? baseTheme;
+
+  if (!track || (DOCKED_MINI_PLAYER && hasTabBar)) return null;
 
   return (
     <>
       <View style={[styles.wrap, { bottom: clearance + MINI_PLAYER_GAP }]}>
-        <GlassSurface style={styles.bar}>
+        <ThemeOverride value={theme}>
+        <GlassSurface style={styles.bar} tintColor={palette?.background}>
           <GestureDetector gesture={trackSwipe}>
             <View collapsable={false}>
               <Pressable
@@ -174,34 +210,138 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
                   </View>
                 </Animated.View>
                 <Pressable
-                  onPress={() => togglePlayback().catch(() => {})}
+                  onPress={() => {
+                    lightFeedback();
+                    togglePlayback().catch(() => {});
+                  }}
                   hitSlop={12}
                   accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
                   style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
                   {isBusy ? (
                     <ActivityIndicator size="small" color={theme.text} />
                   ) : (
-                    <SymbolView
-                      name={{
-                        ios: isPlaying ? 'pause.fill' : 'play.fill',
-                        android: isPlaying ? 'pause' : 'play_arrow',
-                        web: isPlaying ? 'pause' : 'play_arrow',
-                      }}
+                    <FilledIcon
+                      name={isPlaying ? 'pause' : 'play'}
                       size={24}
-                      tintColor={theme.text}
-                      fallback={<ThemedText>{isPlaying ? '❚❚' : '▶'}</ThemedText>}
+                      color={theme.text}
                     />
                   )}
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    lightFeedback();
+                    skipToNextTrack().catch(() => {});
+                  }}
+                  disabled={!queue.hasNext}
+                  hitSlop={8}
+                  accessibilityLabel="Next"
+                  style={({ pressed }) => [
+                    styles.button,
+                    styles.nextButton,
+                    { opacity: queue.hasNext ? 1 : 0.35 },
+                    pressed && styles.pressed,
+                  ]}>
+                  <FilledIcon name="next" size={24} color={theme.text} />
                 </Pressable>
               </Pressable>
             </View>
           </GestureDetector>
           <MiniProgress knownDuration={track.durationSeconds} />
         </GlassSurface>
+        </ThemeOverride>
       </View>
 
       <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
     </>
+  );
+}
+
+/**
+ * The mini player docked in the tab bar (iOS 26+). The system draws the glass
+ * capsule around it; this is only what goes inside.
+ *
+ * Rendered twice by iOS, once per placement: "regular" above the full tab bar
+ * and "inline" squeezed in beside the shrunk one. Holds no state of its own
+ * for that reason - opening the player goes through a shared store.
+ */
+export function DockedMiniPlayer() {
+  const theme = useTheme();
+  const placement = NativeTabs.BottomAccessory.usePlacement();
+  const inline = placement === 'inline';
+  const playbackState = usePlaybackState();
+  const isPlaying = playbackState.state === State.Playing;
+  const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
+  const track = queue.tracks[queue.index] ?? null;
+  const isBusy =
+    queue.resolving ||
+    playbackState.state === State.Buffering ||
+    playbackState.state === State.Loading;
+  if (!track) return null;
+  const art = inline ? 26 : 34;
+
+  return (
+    <Pressable
+      onPress={openNowPlaying}
+      accessibilityLabel="Open now playing"
+      style={({ pressed }) => [styles.docked, pressed && styles.pressed]}>
+      {track.thumbnailUrl ? (
+        <Image
+          source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
+          recyclingKey={track.videoId}
+          contentFit="cover"
+          style={{ width: art, height: art, borderRadius: 6 }}
+        />
+      ) : (
+        <View
+          style={{ width: art, height: art, borderRadius: 6, backgroundColor: theme.backgroundSelected }}
+        />
+      )}
+      <View style={styles.text}>
+        <ThemedText numberOfLines={1} style={styles.dockedTitle}>
+          {track.title}
+        </ThemedText>
+        {inline ? null : (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.dockedArtist}>
+            {track.artist}
+          </ThemedText>
+        )}
+      </View>
+      <Pressable
+        onPress={() => {
+                    lightFeedback();
+                    togglePlayback().catch(() => {});
+                  }}
+        hitSlop={10}
+        accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
+        style={({ pressed }) => [styles.dockedButton, pressed && styles.pressed]}>
+        {isBusy ? (
+          <ActivityIndicator size="small" color={theme.text} />
+        ) : (
+          <FilledIcon
+            name={isPlaying ? 'pause' : 'play'}
+            size={inline ? 18 : 22}
+            color={theme.text}
+          />
+        )}
+      </Pressable>
+      {inline ? null : (
+        <Pressable
+          onPress={() => {
+            lightFeedback();
+            skipToNextTrack().catch(() => {});
+          }}
+          disabled={!queue.hasNext}
+          hitSlop={10}
+          accessibilityLabel="Next"
+          style={({ pressed }) => [
+            styles.dockedButton,
+            { opacity: queue.hasNext ? 1 : 0.35 },
+            pressed && styles.pressed,
+          ]}>
+          <FilledIcon name="next" size={22} color={theme.text} />
+        </Pressable>
+      )}
+    </Pressable>
   );
 }
 
@@ -292,8 +432,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Closer to play than the bar's own spacing, so the two read as a pair.
+  nextButton: {
+    marginLeft: -Spacing.two,
+  },
   pressed: {
     opacity: 0.6,
+  },
+  docked: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two + 2,
+    paddingHorizontal: Spacing.three - 2,
+  },
+  dockedTitle: {
+    fontSize: 15,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  dockedArtist: {
+    fontSize: 13,
+    lineHeight: 16,
+  },
+  dockedButton: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   // Inset by the capsule's radius at each end, so the line runs along the flat
   // part of the bar instead of being clipped away by its curves.

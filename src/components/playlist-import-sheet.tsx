@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassSurface } from '@/components/glass-surface';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getYouTubePlaylist, searchTracks, type TrackSummary } from '@/lib/music';
 import {
@@ -218,6 +218,7 @@ export function PlaylistImportSheet({
                 left transparent. */}
             <GlassSurface style={styles.field}>
               <TextInput
+                maxFontSizeMultiplier={MaxFontScale}
                 value={link}
                 onChangeText={setLink}
                 onSubmitEditing={run}
@@ -288,6 +289,7 @@ export function PlaylistImportSheet({
                 </ThemedText>
                 <GlassSurface style={styles.field}>
                   <TextInput
+                    maxFontSizeMultiplier={MaxFontScale}
                     value={clientId}
                     onChangeText={setClientId}
                     placeholder="Client ID"
@@ -299,6 +301,7 @@ export function PlaylistImportSheet({
                 </GlassSurface>
                 <GlassSurface style={styles.field}>
                   <TextInput
+                    maxFontSizeMultiplier={MaxFontScale}
                     value={clientSecret}
                     onChangeText={setClientSecret}
                     placeholder="Client secret"

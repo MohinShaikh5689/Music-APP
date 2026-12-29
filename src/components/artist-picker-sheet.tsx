@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { GlassSurface } from '@/components/glass-surface';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { friendlyError } from '@/lib/friendly-error';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
@@ -124,6 +124,7 @@ export function ArtistPickerSheet({ visible, onClose, chosen, onChange }: Artist
               fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
             />
             <TextInput
+              maxFontSizeMultiplier={MaxFontScale}
               value={query}
               onChangeText={setQuery}
               onSubmitEditing={runSearch}

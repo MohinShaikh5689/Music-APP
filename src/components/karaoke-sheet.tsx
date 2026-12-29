@@ -13,6 +13,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useProgress } from 'react-native-track-player';
 
+import { MaxFontScale } from '@/constants/theme';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
 import { averageArtworkColor } from '@/lib/artwork-color';
 import { activeLineIndex, timedWords, type SyncedLine } from '@/lib/lyrics';
@@ -93,6 +94,9 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
   const scrollRef = useRef<ScrollView>(null);
   const offsets = useRef<number[]>([]);
   const heldUntil = useRef(0);
+  /** Whether the line being sung has been brought into view since opening. */
+  const placed = useRef(false);
+
 
   // Follows the song unless someone is looking elsewhere in the lyrics, in
   // which case it waits a moment before bringing them back.
@@ -102,6 +106,16 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
     if (y == null) return;
     scrollRef.current?.scrollTo({ y: Math.max(0, y - height * ACTIVE_LINE_AT), animated: true });
   }, [active, height]);
+
+  // Without this the sheet opened at the top of the song and stayed there
+  // until the next line began, which read as it still loading.
+  const placeCurrentLine = () => {
+    if (placed.current || active < 0) return;
+    const y = offsets.current[active];
+    if (y == null) return;
+    placed.current = true;
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - height * ACTIVE_LINE_AT), animated: false });
+  };
 
   const hold = () => {
     heldUntil.current = Date.now() + MANUAL_SCROLL_HOLD_MS;
@@ -122,10 +136,10 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
       <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.header}>
           <View style={styles.headerText}>
-            <Text numberOfLines={1} style={styles.headerTitle}>
+            <Text maxFontSizeMultiplier={MaxFontScale} numberOfLines={1} style={styles.headerTitle}>
               {request.title}
             </Text>
-            <Text numberOfLines={1} style={styles.headerArtist}>
+            <Text maxFontSizeMultiplier={MaxFontScale} numberOfLines={1} style={styles.headerArtist}>
               {request.artist}
             </Text>
           </View>
@@ -138,7 +152,7 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
               name={{ ios: 'xmark', android: 'close', web: 'close' }}
               size={18}
               tintColor="#FFFFFF"
-              fallback={<Text style={styles.closeGlyph}>✕</Text>}
+              fallback={<Text maxFontSizeMultiplier={MaxFontScale} style={styles.closeGlyph}>✕</Text>}
             />
           </Pressable>
         </View>
@@ -148,6 +162,7 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
           showsVerticalScrollIndicator={false}
           onScrollBeginDrag={hold}
           onMomentumScrollEnd={hold}
+          onContentSizeChange={placeCurrentLine}
           contentContainerStyle={[
             styles.content,
             { paddingTop: height * 0.22, paddingBottom: height * 0.55 },
@@ -157,6 +172,7 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
               key={`${line.timeSec}-${index}`}
               onLayout={(event) => {
                 offsets.current[index] = event.nativeEvent.layout.y;
+                if (index === active) placeCurrentLine();
               }}
               onPress={() => {
                 // A tap is a choice of where to be, so the list follows again.
@@ -167,17 +183,17 @@ function KaraokeView({ request, onClose }: { request: KaraokeRequest; onClose: (
               {index === active ? (
                 <ActiveLine lines={lines} index={index} durationSec={request.durationSec} />
               ) : (
-                <Text style={[styles.line, index < active ? styles.linePast : styles.lineUpcoming]}>
+                <Text maxFontSizeMultiplier={MaxFontScale} style={[styles.line, index < active ? styles.linePast : styles.lineUpcoming]}>
                   {line.text || '♪'}
                 </Text>
               )}
               {request.showRomaji && line.romaji ? (
-                <Text style={[styles.romaji, index === active && styles.romajiActive]}>
+                <Text maxFontSizeMultiplier={MaxFontScale} style={[styles.romaji, index === active && styles.romajiActive]}>
                   {line.romaji}
                 </Text>
               ) : null}
               {request.translations?.[index] ? (
-                <Text style={[styles.romaji, index === active && styles.romajiActive, styles.translation]}>
+                <Text maxFontSizeMultiplier={MaxFontScale} style={[styles.romaji, index === active && styles.romajiActive, styles.translation]}>
                   {request.translations[index]}
                 </Text>
               ) : null}
@@ -207,10 +223,10 @@ const ActiveLine = memo(function ActiveLine({
   const { position } = useProgress(WORD_TICK_MS);
   const words = useMemo(() => timedWords(lines, index, durationSec), [lines, index, durationSec]);
 
-  if (!lines[index]?.text) return <Text style={[styles.line, styles.lineActive]}>♪</Text>;
+  if (!lines[index]?.text) return <Text maxFontSizeMultiplier={MaxFontScale} style={[styles.line, styles.lineActive]}>♪</Text>;
 
   return (
-    <Text style={[styles.line, styles.lineActive]}>
+    <Text maxFontSizeMultiplier={MaxFontScale} style={[styles.line, styles.lineActive]}>
       {words.map((word, at) => {
         const length = Math.max(0.05, word.endSec - word.startSec);
         const sung = Math.min(1, Math.max(0, (position - word.startSec) / length));

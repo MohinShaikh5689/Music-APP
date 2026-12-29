@@ -6,6 +6,7 @@ import { enableFreeze } from 'react-native-screens';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthGate } from '@/components/auth-gate';
+import { Toast } from '@/components/toast';
 import { UpdateBanner } from '@/components/update-banner';
 import { AuthProvider } from '@/lib/auth';
 import { InnertubeBridge } from '@/lib/innertube/InnertubeBridge';
@@ -50,6 +51,7 @@ export default function RootLayout() {
             </Stack>
           </AuthGate>
           <UpdateBanner />
+          <Toast />
           <AnimatedSplashOverlay />
           <InnertubeBridge />
         </GestureHandlerRootView>

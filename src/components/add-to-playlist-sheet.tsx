@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { friendlyError } from '@/lib/friendly-error';
 import { useAuth } from '@/lib/auth';
@@ -42,7 +42,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
   const [savingTo, setSavingTo] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ name: string; added: boolean } | null>(null);
   const userId = session?.user.id;
 
   useEffect(() => {
@@ -66,8 +66,20 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
       setSavingTo(playlist.id);
       setError(null);
       try {
-        await addTrackToPlaylist(playlist.id, track);
-        setSaved(playlist.name);
+        const added = await addTrackToPlaylist(playlist.id, track);
+        setSaved({ name: playlist.name, added });
+        // Counted here rather than listed again: the number moves as the song
+        // lands, without a second round trip.
+        if (added) {
+          setPlaylists(
+            (current) =>
+              current?.map((item) =>
+                item.id === playlist.id
+                  ? { ...item, trackCount: (item.trackCount ?? 0) + 1 }
+                  : item
+              ) ?? null
+          );
+        }
       } catch (err) {
         setError(friendlyError(err, 'Could not add the song'));
       } finally {
@@ -121,6 +133,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
 
           <View style={[styles.newRow, { backgroundColor: theme.backgroundElement }]}>
             <TextInput
+              maxFontSizeMultiplier={MaxFontScale}
               value={name}
               onChangeText={setName}
               onSubmitEditing={onCreate}
@@ -144,7 +157,7 @@ export function AddToPlaylistSheet({ visible, onClose, track }: AddToPlaylistShe
             </ThemedText>
           ) : saved ? (
             <ThemedText type="small" themeColor="textSecondary">
-              Added to {saved}
+              {saved.added ? `Added to ${saved.name}` : `Already in ${saved.name}`}
             </ThemedText>
           ) : null}
 

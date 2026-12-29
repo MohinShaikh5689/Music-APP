@@ -3,6 +3,23 @@ import { isOffline } from './network';
 import { PLAYLISTS_TABLE, PLAYLIST_TRACKS_TABLE, storedSession, supabase } from './supabase';
 import type { TrackSummary } from './music';
 
+/**
+ * Told whenever songs are added to or removed from a playlist, so a listing
+ * already on screen can correct its counts instead of waiting to be reopened.
+ */
+const changeListeners = new Set<(playlistId: string) => void>();
+
+export function subscribeToPlaylistChanges(listener: (playlistId: string) => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+function noteChanged(playlistId: string): void {
+  changeListeners.forEach((listener) => listener(playlistId));
+}
+
 /** Rows written per request when renumbering a playlist. */
 const ORDER_CHUNK = 100;
 
@@ -270,8 +287,13 @@ export async function adoptCover(playlistId: string, thumbnailUrl: string | unde
 /**
  * Adds to the end. Positions are sparse doubles, so this only needs to know
  * the current last one - and removing a track never renumbers the rest.
+ *
+ * Answers whether the song was added, or false when it was already there.
  */
-export async function addTrackToPlaylist(playlistId: string, track: TrackSummary): Promise<void> {
+export async function addTrackToPlaylist(
+  playlistId: string,
+  track: TrackSummary
+): Promise<boolean> {
   const { data, error: readError } = await supabase
     .from(PLAYLIST_TRACKS_TABLE)
     .select('position')
@@ -280,7 +302,7 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
     .limit(1);
   if (readError) throw readError;
 
-  const { error } = await supabase.from(PLAYLIST_TRACKS_TABLE).upsert(
+  const { data: added, error } = await supabase.from(PLAYLIST_TRACKS_TABLE).upsert(
     {
       playlist_id: playlistId,
       video_id: track.videoId,
@@ -295,9 +317,13 @@ export async function addTrackToPlaylist(playlistId: string, track: TrackSummary
     // A song already in the playlist stays where it is rather than failing
     // the add or landing twice.
     { onConflict: 'playlist_id,video_id', ignoreDuplicates: true }
-  );
+  )
+    // Only rows actually written come back, which is how a duplicate shows.
+    .select('video_id');
   if (error) throw error;
   await adoptCover(playlistId, track.thumbnailUrl).catch(() => {});
+  noteChanged(playlistId);
+  return !!added?.length;
 }
 
 /**
@@ -370,4 +396,5 @@ export async function removeTrackFromPlaylist(playlistId: string, videoId: strin
     .eq('playlist_id', playlistId)
     .eq('video_id', videoId);
   if (error) throw error;
+  noteChanged(playlistId);
 }

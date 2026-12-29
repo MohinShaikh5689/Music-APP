@@ -28,13 +28,15 @@ export function ArtworkBackdrop({ uri }: ArtworkBackdropProps) {
       <Image source={{ uri }} blurRadius={90} contentFit="cover" style={StyleSheet.absoluteFill} />
       {/* Even wash, so the art reads as colour rather than as a picture. */}
       <View
-        style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.46 }]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: 0.32 }]}
       />
       <Image
         source={{ uri: BACKDROP_GRADIENT_URI }}
         contentFit="fill"
         tintColor={theme.background}
-        style={styles.fade}
+        // Not all the way to a flat colour: the cover's own mix of colours
+        // shows through behind the controls, as in BitChord.
+        style={[styles.fade, { opacity: 0.7 }]}
       />
     </View>
   );

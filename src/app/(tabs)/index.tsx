@@ -1,8 +1,18 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { SymbolView } from 'expo-symbols';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  Dimensions,
   FlatList,
   Pressable,
   RefreshControl,
@@ -13,10 +23,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
+import { DailyMixCard } from '@/components/daily-mix-card';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
+import { PressableScale } from '@/components/pressable-scale';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonShelves } from '@/components/skeleton';
+import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -28,11 +41,11 @@ import { listFavouriteArtists } from '@/lib/favourites';
 import { localArtworkUrl, resumeDownloads, savedTracks } from '@/lib/downloads';
 import { useDownloads } from '@/hooks/use-downloads';
 import { isOffline, subscribeToNetwork } from '@/lib/network';
+import { cachedDailyMix, getDailyMix, today } from '@/lib/daily-mix';
 import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib/history';
 import {
   getArtist,
   getHomeFeed,
-  getYouTubePlaylistTracks,
   type ArtistSummary,
   type HomeItem,
   type HomeShelf,
@@ -40,16 +53,40 @@ import {
 } from '@/lib/music';
 import { listPlaylists, type Playlist } from '@/lib/playlists';
 import { playTrack, setupPlayer } from '@/lib/player';
+import { shuffled } from '@/lib/shuffle';
 
-const CARD = 148;
+const CARD = Math.min(148, Math.round(Dimensions.get('window').width * 0.4));
+const ART_RADIUS = 12;
 /** The cover on a playlist tile, which sets the tile's height too. */
 const TILE_ART = 56;
 /** Each shelf is an artist page fetch, so the home page does not open twenty. */
 const MAX_ARTIST_SHELVES = 6;
+/** Cards on one artist's shelf, dealt from everything their page lists. */
+const ARTIST_SHELF_SIZE = 12;
 /** Enough to browse sideways through, short of a shelf nobody reaches the end of. */
 const MAX_SIMILAR_ARTISTS = 20;
 /** Cards on the downloads shelf; playing one still queues every saved song. */
 const MAX_DOWNLOADED_SHELF = 30;
+/** Playlists shown on Home; the rest are a tap away in the Library. */
+const MAX_PLAYLIST_TILES = 8;
+const BRAND_GRADIENT = 'linear-gradient(120deg, #FF4A63, #B3122B)';
+
+/** "Good morning" and the rest, by the phone's clock. */
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 5) return 'Good night';
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  if (hour < 22) return 'Good evening';
+  return 'Good night';
+}
+
+/** "TUESDAY 3 NOVEMBER", in the phone's own language and order. */
+function todayLabel(): string {
+  return new Date()
+    .toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+    .toUpperCase();
+}
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -142,6 +179,19 @@ export default function HomeScreen() {
     // without having to be pulled.
   }, [userId, reloadToken, offline]);
 
+  // Today's recommendations. Drawn from the last mix straight away, and
+  // replaced once a day - or by a pull, which asks for a new one.
+  const [dailyMix, setDailyMix] = useState<TrackSummary[]>(cachedDailyMix);
+  const mixAskedFor = useRef(0);
+  // An app left open overnight still turns over to the new day's songs.
+  const [day, setDay] = useState(today);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setDay(today());
+    });
+    return () => subscription.remove();
+  }, []);
+
   const refresh = useCallback(() => {
     setRefreshing(true);
     // Dropped so the artist shelves are fetched again too - they are keyed by
@@ -174,7 +224,11 @@ export default function HomeScreen() {
         try {
           const detail = await getArtist(artist.id);
           if (cancelled) return;
-          setArtistShelves((current) => ({ ...current, [artist.id]: detail.tracks.slice(0, 12) }));
+          setArtistShelves((current) => ({
+            ...current,
+            // A different dozen each time, rather than their same top songs for good.
+            [artist.id]: shuffled(detail.tracks).slice(0, ARTIST_SHELF_SIZE),
+          }));
           setSimilarByArtist((current) => ({
             ...current,
             [artist.id]: detail.similarArtists ?? [],
@@ -189,6 +243,28 @@ export default function HomeScreen() {
       cancelled = true;
     };
   }, [favourites, artistShelves]);
+
+  // Waits for something to grow from: a listening history, or for someone new
+  // the songs of the first artist they picked.
+  const firstArtistTracks = favourites.map((artist) => artistShelves[artist.id]).find(Boolean);
+  const canMix = history.length > 0 || !!firstArtistTracks?.length;
+  useEffect(() => {
+    if (offline || !canMix) return;
+    let cancelled = false;
+    const fresh = reloadToken > mixAskedFor.current;
+    mixAskedFor.current = reloadToken;
+    getDailyMix(firstArtistTracks ?? [], fresh)
+      .then((tracks) => {
+        if (!cancelled && tracks.length) setDailyMix(tracks);
+      })
+      .catch((err) => console.warn('Could not make the daily mix', err));
+    return () => {
+      cancelled = true;
+    };
+    // Not on firstArtistTracks: it only matters for the first mix, and a pull
+    // clears and refills it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offline, canMix, reloadToken, day]);
 
   /**
    * Suggestions drawn from every picked artist at once, taken one from each in
@@ -236,36 +312,20 @@ export default function HomeScreen() {
   // A card on a YouTube shelf is a whole album or playlist, so opening one
   // means fetching its songs and playing them - there is no screen worth
   // putting in between.
-  const openShelfItem = useCallback(
-    async (item: HomeItem) => {
-      // An album has a running order worth seeing, and a screen of its own to
-      // see it on. A YouTube playlist is a mix with nothing to read, so it
-      // still just plays.
-      if (item.kind === 'album') {
-        router.push({
-          pathname: '/album/[id]',
-          params: {
-            id: item.id,
-            title: item.title,
-            subtitle: item.subtitle ?? '',
-            thumbnailUrl: item.thumbnailUrl ?? '',
-          },
-        });
-        return;
-      }
-      setOpeningId(item.id);
-      setError(null);
-      try {
-        const tracks = await getYouTubePlaylistTracks(item.id);
-        if (!tracks.length) throw new Error('Nothing to play here');
-        await play(tracks, 0, item.id);
-      } catch (err) {
-        setError(friendlyError(err, 'Could not open that'));
-        setOpeningId(null);
-      }
-    },
-    [play]
-  );
+  // Albums and YouTube's playlists both open a page of their songs, to play
+  // from the top, shuffle, or pick one - rather than starting on a tap.
+  const openShelfItem = useCallback((item: HomeItem) => {
+    router.push({
+      pathname: '/album/[id]',
+      params: {
+        id: item.id,
+        kind: item.kind,
+        title: item.title,
+        subtitle: item.subtitle ?? '',
+        thumbnailUrl: item.thumbnailUrl ?? '',
+      },
+    });
+  }, []);
 
   const artCard = (
     key: string,
@@ -275,12 +335,13 @@ export default function HomeScreen() {
     onPress: () => void,
     round = false
   ) => (
-    <Pressable
+    <PressableScale
       key={key}
       onPress={onPress}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+      style={styles.card}>
       <View>
         <Image
+          transition={180}
           source={{ uri: artworkUrl(uri, THUMB_ART_PX) }}
           contentFit="cover"
           style={[
@@ -303,15 +364,22 @@ export default function HomeScreen() {
           {subtitle}
         </ThemedText>
       ) : null}
-    </Pressable>
+    </PressableScale>
   );
 
   // A description of a shelf rather than the shelf itself: these are handed
   // to a list now, which decides which of them are worth building at all.
-  const shelf = (key: string, title: string, children: React.ReactNode) => ({
+  const shelf = (
+    key: string,
+    title: string,
+    children: React.ReactNode,
+    /** Drawn over the shelf in place of its title. */
+    lead?: React.ReactNode
+  ) => ({
     key,
     title,
     children,
+    lead,
   });
 
   // Everything above the shelves, which is a fixed amount of page however many
@@ -319,17 +387,35 @@ export default function HomeScreen() {
   const header = (
     <>
       <View style={styles.titleRow}>
-        <ThemedText style={styles.title}>Home</ThemedText>
-        {session && favourites.length ? (
-          <Pressable
-            onPress={() => setPicking(true)}
-            hitSlop={10}
-            style={({ pressed }) => pressed && styles.pressed}>
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Artists
-            </ThemedText>
-          </Pressable>
-        ) : null}
+        {/* The day and a greeting for the hour, rather than the tab's name
+            over again - the tab bar already says where this is. */}
+        <View style={styles.titleText}>
+          <ThemedText type="smallBold" themeColor="textSecondary" style={styles.dateLine}>
+            {todayLabel()}
+          </ThemedText>
+          {/* Shrinks to fit: it shares the line with two buttons, and cut
+              short it reads "Good aftern...". */}
+          <ThemedText
+            style={styles.title}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}>
+            {greeting()}
+          </ThemedText>
+        </View>
+        <View style={styles.titleActions}>
+          {session && favourites.length ? (
+            <Pressable
+              onPress={() => setPicking(true)}
+              hitSlop={10}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                Artists
+              </ThemedText>
+            </Pressable>
+          ) : null}
+          <ProfileButton />
+        </View>
       </View>
 
       <OfflineBanner />
@@ -340,18 +426,30 @@ export default function HomeScreen() {
           and say nothing about why. Signing out is no longer a case to
           handle here: there is no way into the app without an account. */}
       {!favourites.length && !offline ? (
-        <Pressable
+        <PressableScale
           onPress={() => setPicking(true)}
-          style={({ pressed }) => [
-            styles.prompt,
-            { backgroundColor: theme.backgroundElement },
-            pressed && styles.pressed,
-          ]}>
-          <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            Choose a few and this page is built from them.
-          </ThemedText>
-        </Pressable>
+          scale={0.98}
+          style={[styles.prompt, { experimental_backgroundImage: BRAND_GRADIENT }]}>
+          <View style={styles.promptIcon}>
+            <SymbolView
+              name={{ ios: 'music.mic', android: 'person_search', web: 'person_search' }}
+              size={22}
+              tintColor="#FFFFFF"
+            />
+          </View>
+          <View style={styles.promptText}>
+            <ThemedText style={styles.promptTitle}>Pick your artists</ThemedText>
+            <ThemedText type="small" style={styles.promptBody}>
+              Choose a few and this page is built around them.
+            </ThemedText>
+          </View>
+          <SymbolView
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={15}
+            weight="semibold"
+            tintColor="#FFFFFFCC"
+          />
+        </PressableScale>
       ) : null}
 
       {/* A grid rather than a shelf, and deliberately plain: these are the
@@ -360,9 +458,22 @@ export default function HomeScreen() {
           for them. The song count is gone with the big cover - you know
           what is in your own playlists. */}
       {playlists.length ? (
+        <View style={styles.sectionHeader}>
+          <ThemedText style={styles.sectionTitle}>Your playlists</ThemedText>
+          <Pressable
+            onPress={() => router.navigate('/library')}
+            hitSlop={10}
+            style={({ pressed }) => pressed && styles.pressed}>
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              See all
+            </ThemedText>
+          </Pressable>
+        </View>
+      ) : null}
+      {playlists.length ? (
         <View style={styles.playlistGrid}>
-          {playlists.map((playlist) => (
-            <Pressable
+          {playlists.slice(0, MAX_PLAYLIST_TILES).map((playlist) => (
+            <PressableScale
               key={playlist.id}
               onPress={() =>
                 router.push({
@@ -374,12 +485,9 @@ export default function HomeScreen() {
                   },
                 })
               }
-              style={({ pressed }) => [
-                styles.playlistTile,
-                { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
+              style={[styles.playlistTile, { backgroundColor: theme.backgroundElement }]}>
               <Image
+                transition={180}
                 source={{ uri: playlist.imageUrl ?? undefined }}
                 contentFit="cover"
                 style={[styles.playlistTileArt, { backgroundColor: theme.background }]}
@@ -387,7 +495,7 @@ export default function HomeScreen() {
               <ThemedText type="smallBold" numberOfLines={2} style={styles.playlistTileName}>
                 {playlist.name}
               </ThemedText>
-            </Pressable>
+            </PressableScale>
           ))}
         </View>
       ) : null}
@@ -415,6 +523,26 @@ export default function HomeScreen() {
   const allShelves = [
     // First with no connection: it is the one shelf that still plays.
     offline ? downloadedShelf : null,
+    dailyMix.length && !offline
+      ? shelf(
+          'daily-mix',
+          'Made for you today',
+          dailyMix.map((track, index) =>
+            artCard(
+              `daily-${track.videoId}`,
+              track.thumbnailUrl,
+              track.title,
+              track.artist,
+              () => play(dailyMix, index, `daily-${track.videoId}`)
+            )
+          ),
+          <DailyMixCard
+            tracks={dailyMix}
+            busy={openingId === 'daily-mix'}
+            onPlay={() => play(dailyMix, 0, 'daily-mix')}
+          />
+        )
+      : null,
     recent.length
       ? shelf(
           'Recently played',
@@ -519,7 +647,7 @@ export default function HomeScreen() {
           windowSize={7}
           renderItem={({ item }) => (
             <View style={styles.shelf}>
-              <ThemedText style={styles.shelfTitle}>{item.title}</ThemedText>
+              {item.lead ?? <ThemedText style={styles.shelfTitle}>{item.title}</ThemedText>}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -553,16 +681,23 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
   },
+  titleActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.three,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
   },
   title: {
-    fontSize: 32,
+    fontSize: Dimensions.get('window').width < 380 ? 28 : 32,
+    letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
   },
@@ -574,23 +709,64 @@ const styles = StyleSheet.create({
   },
   prompt: {
     marginHorizontal: Spacing.three,
-    borderRadius: Spacing.three,
+    marginTop: Spacing.two,
+    borderRadius: 18,
     padding: Spacing.three,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    overflow: 'hidden',
+  },
+  promptIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF2E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  promptText: {
+    flex: 1,
     gap: 2,
   },
   promptTitle: {
+    color: '#FFFFFF',
     fontSize: 17,
     lineHeight: 22,
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+  promptBody: {
+    color: '#FFFFFFD9',
+  },
+  titleText: {
+    flex: 1,
+  },
+  dateLine: {
+    fontSize: 12,
+    letterSpacing: 0.6,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.four,
+  },
+  sectionTitle: {
+    fontSize: 22,
+    letterSpacing: -0.4,
+    lineHeight: 28,
+    fontWeight: '700',
   },
   loader: {
     paddingVertical: Spacing.six,
   },
   shelf: {
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.four,
   },
   shelfTitle: {
     fontSize: 22,
+    letterSpacing: -0.3,
     lineHeight: 28,
     fontWeight: '700',
     paddingHorizontal: Spacing.three,
@@ -607,7 +783,7 @@ const styles = StyleSheet.create({
   art: {
     width: CARD,
     height: CARD,
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
     marginBottom: Spacing.one,
   },
   artRound: {
@@ -622,7 +798,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#00000066',
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
   },
   cardTitle: {
     fontWeight: '600',
@@ -633,7 +809,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     rowGap: Spacing.two,
     paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.two + 2,
   },
   playlistTile: {
     // Two to a line, the gap between them coming from the row's own spacing.
@@ -642,8 +818,8 @@ const styles = StyleSheet.create({
     width: '48.5%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
-    borderRadius: Spacing.one + 2,
+    gap: Spacing.two + 2,
+    borderRadius: 10,
     overflow: 'hidden',
   },
   playlistTileArt: {

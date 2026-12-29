@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Dimensions, ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 
 import { GlassSurface } from '@/components/glass-surface';
@@ -27,7 +27,7 @@ interface LyricCardSheetProps {
 }
 
 /** Square, because every place this is likely to be sent shows squares. */
-const CARD = 320;
+const CARD = Math.min(320, Dimensions.get('window').width - Spacing.four * 2);
 
 /**
  * One line of a song, over its artwork, as a picture worth sending.

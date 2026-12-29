@@ -1,14 +1,24 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import type { ComponentProps } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import Animated, { FadeOut, Keyframe } from 'react-native-reanimated';
 
 import { GlassSurface } from '@/components/glass-surface';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { useDownloads } from '@/hooks/use-downloads';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
+import { toggleTrackDownload } from '@/lib/toggle-download';
 import type { TrackSummary } from '@/lib/music';
 
 export interface TrackAction {
@@ -59,6 +69,36 @@ const OPEN = new Keyframe({
  */
 export function TrackActionsSheet({ track, actions, onClose }: TrackActionsSheetProps) {
   const theme = useTheme();
+  const { height } = useWindowDimensions();
+  const downloads = useDownloads();
+  const saved = !!track && track.videoId in downloads.tracks;
+  const saving =
+    !!track &&
+    (downloads.pending.includes(track.videoId) ||
+      downloads.active.some((item) => item.videoId === track.videoId));
+
+  // Offered on every song rather than added by each screen, so there is no
+  // menu a song cannot be downloaded from. The screens that deal in downloads
+  // themselves bring their own.
+  const offersDownload =
+    Platform.OS !== 'web' &&
+    !actions.some((action) => action.key === 'download' || action.label === 'Remove download');
+  const rows: TrackAction[] = offersDownload
+    ? [
+        {
+          key: 'download',
+          label: saved ? 'Remove download' : saving ? 'Cancel download' : 'Download',
+          icon: saved
+            ? { ios: 'arrow.down.circle.fill', android: 'download_done', web: 'download_done' }
+            : { ios: 'arrow.down.circle', android: 'download', web: 'download' },
+          onPress: (song) => {
+            onClose();
+            toggleTrackDownload(song);
+          },
+        },
+        ...actions,
+      ]
+    : actions;
 
   return (
     <Modal visible={!!track} animationType="fade" transparent onRequestClose={onClose}>
@@ -90,7 +130,12 @@ export function TrackActionsSheet({ track, actions, onClose }: TrackActionsSheet
 
             <View style={[styles.rule, { backgroundColor: theme.text + '1F' }]} />
 
-            {actions.map((action) => (
+            {/* Scrolls when the menu is taller than a short screen has room for. */}
+            <ScrollView
+              style={{ maxHeight: height * 0.62 }}
+              bounces={false}
+              showsVerticalScrollIndicator={false}>
+            {rows.map((action) => (
               <Pressable
                 key={action.key}
                 onPress={() => track && action.onPress(track)}
@@ -107,6 +152,7 @@ export function TrackActionsSheet({ track, actions, onClose }: TrackActionsSheet
                 </ThemedText>
               </Pressable>
             ))}
+            </ScrollView>
           </GlassSurface>
         </Animated.View>
       </View>

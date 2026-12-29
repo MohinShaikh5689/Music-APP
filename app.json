@@ -3,7 +3,7 @@
     "name": "Tactus",
     "slug": "tactus",
     "owner": "mohin.shaikh",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -19,7 +19,7 @@
         ],
         "MusicHapticsSupported": true
       },
-      "buildNumber": "2"
+      "buildNumber": "3"
     },
     "android": {
       "adaptiveIcon": {
@@ -30,7 +30,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.mohin.tactus",
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "output": "static",
@@ -61,6 +61,13 @@
       "fallbackToCacheTimeout": 0,
       "requestHeaders": {
         "expo-channel-name": "production"
+      },
+      "url": "https://u.expo.dev/e513ce36-8c0f-4fc4-be6e-165d0a518e52"
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e513ce36-8c0f-4fc4-be6e-165d0a518e52"
       }
     }
   }

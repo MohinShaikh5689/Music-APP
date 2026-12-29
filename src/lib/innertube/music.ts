@@ -9,6 +9,7 @@ import {
   type Lyrics,
   type LyricsQuery,
 } from '../lyrics';
+import { localStore } from '../local-store';
 import { getClient } from './client';
 
 export interface TrackSummary {
@@ -157,6 +158,95 @@ export async function searchTracks(query: string): Promise<TrackSummary[]> {
   return (results.songs?.contents ?? [])
     .filter((item) => item.id && item.title)
     .map(toTrackSummary);
+}
+
+/** "(From "Film")", "[Official Video]" and punctuation gone, for comparing titles. */
+function plainTitle(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[([].*?[)\]]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Song results kept ahead of every video, whether or not the words line up. */
+const TRUSTED_SONGS = 3;
+
+/** Versions nobody means unless they ask for them by name. */
+const ALTERNATE =
+  /\b(slowed|reverb|lofi|lo-fi|karaoke|instrumental|vocals only|cover|remix|mashup|sped up|8d|nightcore|ringtone|eclipsa)\b/i;
+
+/**
+ * What a listener searching for a song wants to see, best first.
+ *
+ * YouTube Music's own song results, with the ones that carry every word that
+ * was typed moved ahead of the loosely related, and altered versions put after
+ * the original unless they were asked for. Its videos follow, since plenty of
+ * songs - lofi edits, covers, live takes - exist only as one. Within each group
+ * YouTube's own order stands.
+ */
+export async function searchSongs(query: string): Promise<TrackSummary[]> {
+  const yt = await getClient();
+  const [songs, videos] = await Promise.all([
+    searchTracks(query),
+    yt.music
+      .search(query, { type: 'video' })
+      .then((results) =>
+        (results.videos?.contents ?? [])
+          .filter((item) => item.id && item.title)
+          .map((item: any) => {
+            const track = toTrackSummary(item);
+            // A video credits its channel rather than an artist.
+            const channel = (item.authors ?? [])
+              .map((author: any) => author?.name)
+              .filter(Boolean)
+              .join(', ');
+            return track.artist === 'Unknown artist' && channel
+              ? { ...track, artist: channel }
+              : track;
+          })
+      )
+      // The songs are the answer; the videos are extra.
+      .catch(() => [] as TrackSummary[]),
+  ]);
+
+  const wanted = plainTitle(query);
+  const words = wanted.split(' ').filter(Boolean);
+  const wantsAlternate = ALTERNATE.test(query);
+  const rank = (track: TrackSummary): number => {
+    const title = plainTitle(track.title);
+    const all = `${title} ${plainTitle(track.artist)} ${plainTitle(track.album ?? '')}`.split(' ');
+    // Run together as well, so "ar rahman" finds "A.R. Rahman".
+    const joined = all.join('');
+    const matches = words.every(
+      (word) => all.some((part) => part.startsWith(word)) || (word.length > 1 && joined.includes(word))
+    );
+    if (!matches) return 3;
+    if (!wantsAlternate && ALTERNATE.test(track.title)) return 2;
+    return title === wanted || words.some((word) => title.split(' ').includes(word)) ? 0 : 1;
+  };
+  // Stable, so equal ranks keep the order they came in.
+  const ordered = songs
+    .map((track, index) => ({
+      track,
+      // YouTube's own first few are believed over the word match, which knows
+      // nothing of misspellings - unless an altered version was asked for.
+      rank: Math.min(rank(track), !wantsAlternate && index < TRUSTED_SONGS ? 2 : 3),
+    }))
+    .sort((a, b) => a.rank - b.rank);
+
+  const seen = new Set<string>();
+  const out: TrackSummary[] = [];
+  const take = (track: TrackSummary) => {
+    if (seen.has(track.videoId)) return;
+    seen.add(track.videoId);
+    out.push(track);
+  };
+  // Songs that match, then videos that match, then the rest of the songs.
+  ordered.filter((entry) => entry.rank < 3).forEach((entry) => take(entry.track));
+  videos.filter((track) => rank(track) < 3).forEach(take);
+  ordered.forEach((entry) => take(entry.track));
+  return out;
 }
 
 export async function searchArtists(query: string): Promise<ArtistSummary[]> {
@@ -525,16 +615,41 @@ async function pickHlsAudioPlaylist(manifestUrl: string): Promise<string | undef
 }
 
 /**
- * Lyrics already looked up this session, including the tracks that turned out
- * to have none.
+ * Lyrics already looked up, or being looked up now.
  *
  * Words do not change, and the lookup can take a dozen requests across four
- * services before it can even say there are none - so opening the player on
- * the same song twice should not pay for it twice. Kept for the life of the
- * process rather than written down: it is cheap to rebuild and a song whose
- * lyrics were missing today may have them tomorrow.
+ * services. Holding the promise rather than the answer means the lookup begun
+ * when a song starts is the one the player then waits on, not a second one.
  */
-const lyricsCache = new Map<string, Lyrics | null>();
+const lyricsCache = new Map<string, Promise<Lyrics | null>>();
+
+/** Found lyrics are also kept on the phone, so a song heard before has them at once. */
+const LYRICS_PREFIX = 'lyrics.v1.';
+const LYRICS_INDEX = 'lyrics.v1.index';
+const MAX_SAVED_LYRICS = 150;
+/** How long "none found" is believed: it may only have been a bad connection. */
+const NO_LYRICS_TTL_MS = 60_000;
+
+function savedLyrics(videoId: string): Lyrics | null {
+  try {
+    const raw = localStore.get(LYRICS_PREFIX + videoId);
+    return raw ? (JSON.parse(raw) as Lyrics) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLyrics(videoId: string, lyrics: Lyrics): void {
+  try {
+    const index: string[] = JSON.parse(localStore.get(LYRICS_INDEX) ?? '[]');
+    const next = [videoId, ...index.filter((id) => id !== videoId)];
+    for (const old of next.splice(MAX_SAVED_LYRICS)) localStore.remove(LYRICS_PREFIX + old);
+    localStore.set(LYRICS_PREFIX + videoId, JSON.stringify(lyrics));
+    localStore.set(LYRICS_INDEX, JSON.stringify(next));
+  } catch {
+    // Only the saved copy is lost.
+  }
+}
 
 /**
  * Prefers timed lyrics from wherever they are: KuGou (timed by the word), then
@@ -544,10 +659,25 @@ const lyricsCache = new Map<string, Lyrics | null>();
 export async function fetchLyrics(
   query: LyricsQuery & { videoId: string }
 ): Promise<Lyrics | null> {
-  if (lyricsCache.has(query.videoId)) return lyricsCache.get(query.videoId)!;
-  const found = await lookUpLyrics(query);
-  lyricsCache.set(query.videoId, found);
-  return found;
+  const { videoId } = query;
+  const running = lyricsCache.get(videoId);
+  if (running) return running;
+  const saved = savedLyrics(videoId);
+  const lookup = saved ? Promise.resolve(saved) : lookUpLyrics(query);
+  lyricsCache.set(videoId, lookup);
+  try {
+    const found = await lookup;
+    if (!found) {
+      setTimeout(() => lyricsCache.delete(videoId), NO_LYRICS_TTL_MS);
+    } else if (!saved && found.lines) {
+      // Untimed words are not kept: a timed version may turn up later.
+      saveLyrics(videoId, found);
+    }
+    return found;
+  } catch (err) {
+    lyricsCache.delete(videoId);
+    throw err;
+  }
 }
 
 /** The share of a track's sung lines that carry a romanised reading. */
@@ -560,11 +690,16 @@ async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<L
   // Asked together, since all three are usually worth having. KuGou's word
   // timings win when it has them; YouTube Music's line timings come next, and
   // they belong to this exact video, so they cannot be someone else's song.
-  const [youtube, native, kugouByName] = await Promise.all([
-    fetchYouTubeMusicTimedLyrics(query.videoId, query.durationSeconds),
-    fetchYouTubeMusicNativeNames(query.videoId),
-    fetchKugouLyrics(query),
-  ]);
+  const youtubeAsked = fetchYouTubeMusicTimedLyrics(query.videoId, query.durationSeconds);
+  const nativeAsked = fetchYouTubeMusicNativeNames(query.videoId);
+  // Nothing else can beat word timings, so those are taken as soon as they
+  // land instead of waiting for the slower answers. Japanese goes on, because
+  // its reading may have to come from elsewhere.
+  const kugouByName = await fetchKugouLyrics(query);
+  if (kugouByName?.lines?.some((line) => line.words?.length) && !isJapanese(kugouByName.text)) {
+    return kugouByName;
+  }
+  const [youtube, native] = await Promise.all([youtubeAsked, nativeAsked]);
 
   // The names as the act writes them, tried wherever the ones we were given
   // find nothing - which is every Japanese act YouTube Music romanises.
@@ -599,6 +734,9 @@ async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<L
       : merged;
   }
 
+  // Asked now rather than after LRCLIB has failed; it is only used if it has.
+  const neteaseAsked = byEitherName(fetchNeteaseLyrics);
+
   // LRCLIB next: it matches on album and duration, which is a firmer guard
   // against landing on a cover or a remix than a search result is.
   const lrclib = await byEitherName(fetchLrclibLyrics);
@@ -608,7 +746,7 @@ async function lookUpLyrics(query: LyricsQuery & { videoId: string }): Promise<L
   // timings, because timings are the difference between lyrics you can follow
   // and a wall of text. Measured on ten tracks LRCLIB had nine of them synced
   // and one plain, and NetEase had that one synced.
-  const netease = await byEitherName(fetchNeteaseLyrics);
+  const netease = await neteaseAsked;
   if (netease?.lines) return netease;
   if (lrclib) return lrclib;
   if (netease) return netease;

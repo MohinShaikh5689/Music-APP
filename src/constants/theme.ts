@@ -69,3 +69,10 @@ export const Spacing = {
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 0 }) ?? 0;
 export const MaxContentWidth = 800;
+
+/**
+ * How far Android's font size setting may enlarge text. Many Android phones
+ * ship with it turned up, and rows with a fixed height clip beyond this.
+ * Undefined on iOS and web, which leaves their scaling alone.
+ */
+export const MaxFontScale = Platform.select({ android: 1.2 });
