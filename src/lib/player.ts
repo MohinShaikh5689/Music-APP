@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import TrackPlayer, {
+  AppKilledPlaybackBehavior,
   Capability,
   Event,
   IOSCategory,
@@ -15,7 +16,7 @@ import { localArtworkUrl, localTrackUrl, noteLocalPlaybackFailed } from './downl
 import { createHlsSourceUrl } from './hls-source';
 import { localStore } from './local-store';
 import { isOffline } from './network';
-import { getRadioTracks, resolveStream, type TrackSummary } from './music';
+import { fetchLyrics, getRadioTracks, resolveStream, type TrackSummary } from './music';
 import { shuffled } from './shuffle';
 
 let setupPromise: Promise<void> | null = null;
@@ -46,6 +47,10 @@ async function configurePlayer(): Promise<void> {
       // exactly when the switch is flipped, which is easy to mistake for
       // a broken stream.
       iosCategory: IOSCategory.Playback,
+      // Android only: pauses for a call or another app's audio, and carries on
+      // after a call. Off by default, which left the music playing over both.
+      // iOS interrupts the audio session itself.
+      autoHandleInterruptions: Platform.OS === 'android',
     });
   } catch (err) {
     // The native player outlives the JS bundle: Android keeps the playback
@@ -59,6 +64,10 @@ async function configurePlayer(): Promise<void> {
     if (!isAlreadyInitialized(err)) throw err;
   }
   await TrackPlayer.updateOptions({
+    android: {
+      // Swiping the app away from recents ends the music with it.
+      appKilledPlaybackBehavior: AppKilledPlaybackBehavior.StopPlaybackAndRemoveNotification,
+    },
     capabilities: [
       Capability.Play,
       Capability.Pause,
@@ -904,10 +913,25 @@ export async function playTrack(track: TrackSummary, options: PlayOptions = {}):
     // After the load, never before it: loading resets the player and the reset
     // clears the Now Playing item, which would take the code with it.
     republishNowPlayingIsrc();
+    // Once the song is under way, so it never competes with the audio, and
+    // before anyone opens the player to look for them.
+    warmLyrics(track);
   } finally {
     resolving = false;
     publishQueue();
   }
+}
+
+/** Starts looking up a song's lyrics, so the panel and karaoke open with them. */
+function warmLyrics(track: TrackSummary): void {
+  if (isOffline()) return;
+  fetchLyrics({
+    videoId: track.videoId,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    durationSeconds: track.durationSeconds,
+  }).catch(() => {});
 }
 
 async function loadAndPlay(

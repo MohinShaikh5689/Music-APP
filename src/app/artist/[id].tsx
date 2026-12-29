@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Dimensions,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -55,7 +56,7 @@ import { shuffled } from '@/lib/shuffle';
 const PLAY_BUTTON = 76;
 const SIDE_BUTTON = 52;
 /** The same centrepiece cover the playlist page uses. */
-const COVER = 240;
+const COVER = Math.min(240, Math.round(Dimensions.get('window').width * 0.62));
 /** Every song row is this tall, which is what lets a fold be compensated for. */
 const ROW_HEIGHT = 52 + Spacing.two * 2;
 

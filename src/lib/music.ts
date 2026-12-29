@@ -5,6 +5,7 @@
 // through the backend server instead.
 export {
   searchTracks,
+  searchSongs,
   searchArtists,
   getSearchSuggestions,
   getArtist,

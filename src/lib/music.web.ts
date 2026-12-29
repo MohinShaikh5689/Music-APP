@@ -4,6 +4,7 @@ import type { ExplorePage, ExploreShelf } from './innertube/explore-parse';
 // the backend server, which also proxies the audio bytes (see server/).
 export {
   searchTracks,
+  searchTracks as searchSongs,
   searchArtists,
   getSearchSuggestions,
   getArtist,

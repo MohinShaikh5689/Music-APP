@@ -321,9 +321,25 @@ export function activeLineIndex(lines: SyncedLine[], positionSec: number): numbe
   return index;
 }
 
+/**
+ * How long one lyrics service gets to answer. Without a limit a single stalled
+ * request on a weak connection held up every other source's answer with it.
+ */
+const LOOKUP_TIMEOUT_MS = 6000;
+
+async function fetchWithin(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getJson(url: string, headers: Record<string, string> = HEADERS): Promise<any | null> {
   try {
-    const response = await fetch(url, { headers });
+    const response = await fetchWithin(url, { headers });
     if (!response.ok) return null;
     return await response.json();
   } catch {
@@ -584,7 +600,7 @@ async function askYouTubeMusicApp(
   locale: { hl: string; gl?: string } = { hl: 'en' }
 ): Promise<any | null> {
   try {
-    const response = await fetch(`${YOUTUBE_MUSIC_BASE}/${path}?prettyPrint=false`, {
+    const response = await fetchWithin(`${YOUTUBE_MUSIC_BASE}/${path}?prettyPrint=false`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': YOUTUBE_MUSIC_APP_UA },
       body: JSON.stringify({ context: { client: { ...YOUTUBE_MUSIC_APP, ...locale } }, ...body }),

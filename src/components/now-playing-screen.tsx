@@ -63,10 +63,12 @@ import { SleepTimerSheet } from '@/components/sleep-timer-sheet';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { useAuth } from '@/lib/auth';
 import { getLikedSnapshot, subscribeToLikes, toggleLike } from '@/lib/likes';
+import { toggleTrackDownload } from '@/lib/toggle-download';
 import { getHapticsState, hapticsLabel, subscribeToHaptics } from '@/lib/music-haptics';
 import { shareTrack } from '@/lib/share';
 import { translateLyrics, type LyricsTranslation } from '@/lib/translate';
 import { playbackErrorText } from '@/lib/friendly-error';
+import { FilledIcon } from '@/components/filled-icon';
 import { useDownloads } from '@/hooks/use-downloads';
 import { countIsrcCandidates, tryNextIsrcCandidate } from '@/lib/isrc';
 import {
@@ -133,6 +135,9 @@ const SWIPE_DIM = 0.4;
  * the gestures and everything the screen can do are the same on both.
  */
 const MATERIAL = Platform.OS === 'android';
+
+/** Pink rather than the player's white accent, so a liked song is unmistakable. */
+const LIKED_COLOUR = '#FF4A6B';
 
 /** Below this window height, Android's transport controls take a smaller size. */
 const SHORT_SCREEN = 720;
@@ -251,6 +256,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   // Rebuilt only when what is on disk changes, not on every progress tick.
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
+  const [likeFailedFor, setLikeFailedFor] = useState<string | null>(null);
   const { width, height } = useWindowDimensions();
   const short = MATERIAL && height < SHORT_SCREEN;
   const insets = useSafeAreaInsets();
@@ -279,6 +285,13 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   // The player's own track carries only what the lock screen needs; the queue
   // holds the full record, which is what a playlist row is made of.
   const queuedTrack = queue.tracks[queue.index] ?? null;
+  /** How far this song's download has got, or null when none is under way. */
+  const downloadShare =
+    queuedTrack &&
+    (downloads.pending.includes(queuedTrack.videoId) ||
+      downloads.active.some((item) => item.videoId === queuedTrack.videoId))
+      ? (downloads.progress[queuedTrack.videoId] ?? 0)
+      : null;
   // Keyed by video id rather than cleared in an effect, so lyrics from the
   // previous track can never be shown against the current one and every
   // setState happens in an async callback.
@@ -305,7 +318,15 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const isPlaying = playbackState.state === State.Playing;
   const isBusy = playbackState.state === State.Buffering || playbackState.state === State.Loading;
   // The player's own message is a fixed native string; it stays in the log.
-  const errorMessage = playbackState.state === State.Error ? playbackErrorText() : null;
+  // The toast is drawn under this Modal, so what went wrong is said in here.
+  const errorMessage =
+    playbackState.state === State.Error
+      ? playbackErrorText()
+      : queuedTrack && likeFailedFor === queuedTrack.videoId
+        ? "Couldn't update your liked songs. Try again."
+        : queuedTrack && downloads.failed[queuedTrack.videoId]
+          ? "Couldn't download this song. Try again."
+          : null;
 
   /** Whether the right-hand time reads as what is left or as the whole length. */
   const [showTotal, setShowTotal] = useState(false);
@@ -1128,7 +1149,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                               it, and the menu of everything else that applies to
                               what is playing. The row below is about the screen -
                               which panel is showing - which is a different thing. */}
-                          <View style={styles.metaRow}>
+                          <View style={[styles.metaRow, width < 360 && styles.metaRowNarrow]}>
                           <View style={styles.meta}>
                             <ThemedText style={styles.trackTitle} numberOfLines={1}>
                               {title ?? 'Nothing playing'}
@@ -1169,10 +1190,14 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                             <Pressable
                               onPress={() => {
                                 if (!queuedTrack) return;
-                                // The heart puts itself back if the write fails,
-                                // which is the whole report a heart needs to make.
                                 selectionFeedback();
-                                toggleLike(queuedTrack, session.user.id).catch(() => {});
+                                setLikeFailedFor(null);
+                                // The heart puts itself back if the write fails, and
+                                // says why: on its own that reads as a dead button.
+                                toggleLike(queuedTrack, session.user.id).catch((err) => {
+                                  console.warn('Like failed', err);
+                                  setLikeFailedFor(queuedTrack.videoId);
+                                });
                               }}
                               disabled={!queuedTrack}
                               hitSlop={12}
@@ -1183,28 +1208,64 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                               }
                               android_ripple={MATERIAL ? RIPPLE : undefined}
                     style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
-                              <SymbolView
-                                name={
-                                  queuedTrack && liked.has(queuedTrack.videoId)
-                                    ? { ios: 'heart.fill', android: 'favorite', web: 'favorite' }
-                                    : {
-                                        ios: 'heart',
-                                        android: 'favorite_border',
-                                        web: 'favorite_border',
-                                      }
-                                }
-                                size={26}
-                                tintColor={
-                                  queuedTrack && liked.has(queuedTrack.videoId)
-                                    ? theme.accent
-                                    : theme.textSecondary
-                                }
-                                fallback={
-                                  <ThemedText themeColor="textSecondary">
-                                    {queuedTrack && liked.has(queuedTrack.videoId) ? '♥' : '♡'}
+                              {queuedTrack && liked.has(queuedTrack.videoId) ? (
+                                <FilledIcon name="heart" size={26} color={LIKED_COLOUR} />
+                              ) : (
+                                <SymbolView
+                                  name={{
+                                    ios: 'heart',
+                                    android: 'favorite_border',
+                                    web: 'favorite_border',
+                                  }}
+                                  size={26}
+                                  tintColor={theme.textSecondary}
+                                  fallback={<ThemedText themeColor="textSecondary">♡</ThemedText>}
+                                />
+                              )}
+                            </Pressable>
+                          ) : null}
+
+                          {queuedTrack && Platform.OS !== 'web' ? (
+                            <Pressable
+                              onPress={() => {
+                                selectionFeedback();
+                                toggleTrackDownload(queuedTrack);
+                              }}
+                              hitSlop={12}
+                              accessibilityLabel={
+                                downloadedIds.has(queuedTrack.videoId)
+                                  ? 'Remove download'
+                                  : downloadShare != null
+                                    ? 'Cancel download'
+                                    : 'Download'
+                              }
+                              android_ripple={MATERIAL ? RIPPLE : undefined}
+                              style={({ pressed }) => pressed && !MATERIAL && styles.pressed}>
+                              {downloadShare != null ? (
+                                <View style={styles.downloading}>
+                                  <ThemedText style={styles.downloadShare} numberOfLines={1}>
+                                    {`${Math.round(downloadShare * 100)}%`}
                                   </ThemedText>
-                                }
-                              />
+                                </View>
+                              ) : (
+                                <SymbolView
+                                  name={
+                                    downloadedIds.has(queuedTrack.videoId)
+                                      ? {
+                                          ios: 'arrow.down.circle.fill',
+                                          android: 'download_done',
+                                          web: 'download_done',
+                                        }
+                                      : { ios: 'arrow.down.circle', android: 'download', web: 'download' }
+                                  }
+                                  size={26}
+                                  tintColor={
+                                    downloadedIds.has(queuedTrack.videoId)
+                                      ? theme.accent
+                                      : theme.textSecondary
+                                  }
+                                />
+                              )}
                             </Pressable>
                           ) : null}
 
@@ -1273,19 +1334,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       !queue.hasPrevious && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
-                    <SymbolView
-                      // fast_rewind is a scrubbing control, not a track one. The
-                      // bar against the triangles is what says "the song before
-                      // this", and on Android that glyph is skip_previous.
-                      name={{
-                        ios: 'backward.fill',
-                        android: 'skip_previous',
-                        web: 'skip_previous',
-                      }}
-                      size={30}
-                      tintColor={theme.text}
-                      fallback={<ThemedText style={styles.glyphFallback}>⏮</ThemedText>}
-                    />
+                    <FilledIcon name="previous" size={30} color={theme.text} />
                   </Pressable>
 
                   {/* The one filled control on the screen. Material gives play
@@ -1308,17 +1357,10 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     {isBusy ? (
                       <ActivityIndicator color={MATERIAL ? theme.accentText : theme.text} />
                     ) : (
-                      <SymbolView
-                        name={{
-                          ios: isPlaying ? 'pause.fill' : 'play.fill',
-                          android: isPlaying ? 'pause' : 'play_arrow',
-                          web: isPlaying ? 'pause' : 'play_arrow',
-                        }}
+                      <FilledIcon
+                        name={isPlaying ? 'pause' : 'play'}
                         size={MATERIAL ? 36 : 52}
-                        tintColor={MATERIAL ? theme.accentText : theme.text}
-                        fallback={
-                          <ThemedText style={styles.glyphFallback}>{isPlaying ? '❚❚' : '▶'}</ThemedText>
-                        }
+                        color={MATERIAL ? theme.accentText : theme.text}
                       />
                     )}
                   </Pressable>
@@ -1334,12 +1376,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       !queue.hasNext && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
-                    <SymbolView
-                      name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
-                      size={30}
-                      tintColor={theme.text}
-                      fallback={<ThemedText style={styles.glyphFallback}>⏭</ThemedText>}
-                    />
+                    <FilledIcon name="next" size={30} color={theme.text} />
                   </Pressable>
                 </View>
 
@@ -1850,6 +1887,20 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+  },
+  metaRowNarrow: {
+    gap: Spacing.two + 2,
+  },
+  downloading: {
+    minWidth: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  downloadShare: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '700',
   },
   glyphFallback: {
     fontSize: 28,

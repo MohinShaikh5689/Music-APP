@@ -37,7 +37,7 @@ import { shareTrack } from '@/lib/share';
 import {
   getSearchSuggestions,
   searchArtists,
-  searchTracks,
+  searchSongs,
   type ArtistSummary,
   type TrackSummary,
 } from '@/lib/music';
@@ -64,6 +64,10 @@ const SEARCH_BAR_HEIGHT = 40;
  * one request rather than one per letter.
  */
 const SUGGEST_DELAY_MS = 250;
+/** A longer pause for songs, which are a heavier request than suggestions. */
+const LIVE_SONGS_DELAY_MS = 450;
+/** Songs shown over the suggestions while typing. */
+const MAX_LIVE_SONGS = 4;
 
 const SCOPES = [
   { key: 'songs', label: 'Songs' },
@@ -136,7 +140,7 @@ export default function SearchScreen() {
         if (searchScope === 'artists') {
           setArtists(await searchArtists(trimmed));
         } else {
-          setResults(await searchTracks(trimmed));
+          setResults(await searchSongs(trimmed));
         }
       } catch (err) {
         setError(friendlyError(err, 'Search failed'));
@@ -191,6 +195,35 @@ export default function SearchScreen() {
     };
   }, [typed, typing]);
   const suggestions = typing && suggestionsFor?.text === typed ? suggestionsFor.items : [];
+
+  // The songs themselves, while still typing: the one being looked for is
+  // usually there after a word or two, with no need to press search.
+  const [liveFor, setLiveFor] = useState<{ text: string; items: TrackSummary[] } | null>(null);
+  useEffect(() => {
+    if (!typing || scope !== 'songs' || typed.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      searchSongs(typed)
+        .then((items) => {
+          if (!cancelled) setLiveFor({ text: typed, items });
+        })
+        .catch(() => {
+          // Pressing search still works, and reports its own errors.
+        });
+    }, LIVE_SONGS_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [typed, typing, scope]);
+  // Kept through the next few letters rather than blinking away on each one.
+  const liveSongs =
+    typing &&
+    scope === 'songs' &&
+    liveFor &&
+    (typed.startsWith(liveFor.text) || liveFor.text.startsWith(typed))
+      ? liveFor.items
+      : [];
 
   const onSelectTrack = useCallback(
     async (track: TrackSummary, index: number, queueTracks: TrackSummary[]) => {
@@ -280,9 +313,41 @@ export default function SearchScreen() {
       <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
         {/* An empty field is someone about to search, and most searches are
             ones made before - so that is when the last few are offered. */}
-        {suggestions.length ? (
+        {suggestions.length || liveSongs.length ? (
           <FlatList
             data={suggestions}
+            ListHeaderComponent={
+              liveSongs.length ? (
+                <View>
+                  {liveSongs.slice(0, MAX_LIVE_SONGS).map((item, index) => (
+                    <Pressable
+                      key={item.videoId}
+                      android_ripple={ripple(theme.text + '1F')}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setRecent(rememberSearch(typed));
+                        onSelectTrack(item, index, liveSongs);
+                      }}
+                      onLongPress={() => setActionsFor(item)}
+                      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                      <Image
+                        source={{ uri: artworkUrl(item.thumbnailUrl, THUMB_ART_PX) }}
+                        contentFit="cover"
+                        style={[styles.thumbnail, { backgroundColor: theme.backgroundElement }]}
+                      />
+                      <View style={styles.rowText}>
+                        <ThemedText numberOfLines={1} style={styles.rowTitle}>
+                          {item.title}
+                        </ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                          {item.artist}
+                        </ThemedText>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null
+            }
             keyExtractor={(item) => item}
             style={styles.list}
             contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: listBottomPadding }}

@@ -1,9 +1,18 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  Dimensions,
   FlatList,
   Pressable,
   RefreshControl,
@@ -31,6 +40,7 @@ import { listFavouriteArtists } from '@/lib/favourites';
 import { localArtworkUrl, resumeDownloads, savedTracks } from '@/lib/downloads';
 import { useDownloads } from '@/hooks/use-downloads';
 import { isOffline, subscribeToNetwork } from '@/lib/network';
+import { cachedDailyMix, getDailyMix, today } from '@/lib/daily-mix';
 import { getHistorySnapshot, RECENT_SHELF_SIZE, subscribeToHistory } from '@/lib/history';
 import {
   getArtist,
@@ -42,12 +52,15 @@ import {
 } from '@/lib/music';
 import { listPlaylists, type Playlist } from '@/lib/playlists';
 import { playTrack, setupPlayer } from '@/lib/player';
+import { shuffled } from '@/lib/shuffle';
 
-const CARD = 148;
+const CARD = Math.min(148, Math.round(Dimensions.get('window').width * 0.4));
 /** The cover on a playlist tile, which sets the tile's height too. */
 const TILE_ART = 56;
 /** Each shelf is an artist page fetch, so the home page does not open twenty. */
 const MAX_ARTIST_SHELVES = 6;
+/** Cards on one artist's shelf, dealt from everything their page lists. */
+const ARTIST_SHELF_SIZE = 12;
 /** Enough to browse sideways through, short of a shelf nobody reaches the end of. */
 const MAX_SIMILAR_ARTISTS = 20;
 /** Cards on the downloads shelf; playing one still queues every saved song. */
@@ -164,6 +177,19 @@ export default function HomeScreen() {
     // without having to be pulled.
   }, [userId, reloadToken, offline]);
 
+  // Today's recommendations. Drawn from the last mix straight away, and
+  // replaced once a day - or by a pull, which asks for a new one.
+  const [dailyMix, setDailyMix] = useState<TrackSummary[]>(cachedDailyMix);
+  const mixAskedFor = useRef(0);
+  // An app left open overnight still turns over to the new day's songs.
+  const [day, setDay] = useState(today);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setDay(today());
+    });
+    return () => subscription.remove();
+  }, []);
+
   const refresh = useCallback(() => {
     setRefreshing(true);
     // Dropped so the artist shelves are fetched again too - they are keyed by
@@ -196,7 +222,11 @@ export default function HomeScreen() {
         try {
           const detail = await getArtist(artist.id);
           if (cancelled) return;
-          setArtistShelves((current) => ({ ...current, [artist.id]: detail.tracks.slice(0, 12) }));
+          setArtistShelves((current) => ({
+            ...current,
+            // A different dozen each time, rather than their same top songs for good.
+            [artist.id]: shuffled(detail.tracks).slice(0, ARTIST_SHELF_SIZE),
+          }));
           setSimilarByArtist((current) => ({
             ...current,
             [artist.id]: detail.similarArtists ?? [],
@@ -211,6 +241,28 @@ export default function HomeScreen() {
       cancelled = true;
     };
   }, [favourites, artistShelves]);
+
+  // Waits for something to grow from: a listening history, or for someone new
+  // the songs of the first artist they picked.
+  const firstArtistTracks = favourites.map((artist) => artistShelves[artist.id]).find(Boolean);
+  const canMix = history.length > 0 || !!firstArtistTracks?.length;
+  useEffect(() => {
+    if (offline || !canMix) return;
+    let cancelled = false;
+    const fresh = reloadToken > mixAskedFor.current;
+    mixAskedFor.current = reloadToken;
+    getDailyMix(firstArtistTracks ?? [], fresh)
+      .then((tracks) => {
+        if (!cancelled && tracks.length) setDailyMix(tracks);
+      })
+      .catch((err) => console.warn('Could not make the daily mix', err));
+    return () => {
+      cancelled = true;
+    };
+    // Not on firstArtistTracks: it only matters for the first mix, and a pull
+    // clears and refills it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offline, canMix, reloadToken, day]);
 
   /**
    * Suggestions drawn from every picked artist at once, taken one from each in
@@ -456,6 +508,21 @@ export default function HomeScreen() {
   const allShelves = [
     // First with no connection: it is the one shelf that still plays.
     offline ? downloadedShelf : null,
+    dailyMix.length && !offline
+      ? shelf(
+          'daily-mix',
+          'Made for you today',
+          dailyMix.map((track, index) =>
+            artCard(
+              `daily-${track.videoId}`,
+              track.thumbnailUrl,
+              track.title,
+              track.artist,
+              () => play(dailyMix, index, `daily-${track.videoId}`)
+            )
+          )
+        )
+      : null,
     recent.length
       ? shelf(
           'Recently played',

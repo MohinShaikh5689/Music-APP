@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Dimensions, ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AddToPlaylistSheet } from '@/components/add-to-playlist-sheet';
@@ -33,7 +33,7 @@ import { addTracksToPlaylist, createPlaylist, setPlaylistImage } from '@/lib/pla
 import { shuffled } from '@/lib/shuffle';
 
 /** The cover is the centrepiece, as on the playlist page. */
-const COVER = 240;
+const COVER = Math.min(240, Math.round(Dimensions.get('window').width * 0.62));
 /** Songs written per request when saving to the library. */
 const SAVE_BLOCK = 100;
 const PLAY_BUTTON = 76;

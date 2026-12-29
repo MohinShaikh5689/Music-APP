@@ -32,7 +32,12 @@ import { friendlyError } from '@/lib/friendly-error';
 import { selectionFeedback } from '@/lib/haptics';
 import { getLikedPlaylistId, getLikedSnapshot, LIKED_PLAYLIST_NAME, subscribeToLikes } from '@/lib/likes';
 import { MATERIAL, ripple } from '@/lib/ripple';
-import { createPlaylist, listPlaylists, type Playlist } from '@/lib/playlists';
+import {
+  createPlaylist,
+  listPlaylists,
+  subscribeToPlaylistChanges,
+  type Playlist,
+} from '@/lib/playlists';
 import { ErrorBanner } from '@/components/error-banner';
 import { SkeletonTrackRows } from '@/components/skeleton';
 
@@ -85,6 +90,10 @@ export default function LibraryScreen() {
       setReloadToken((token) => token + 1);
     }, [])
   );
+
+  // A song added from the player, over this tab, never takes the focus away,
+  // so coming back does not refresh it.
+  useEffect(() => subscribeToPlaylistChanges(() => setReloadToken((token) => token + 1)), []);
 
   const refresh = useCallback(() => {
     setRefreshing(true);

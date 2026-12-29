@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -17,6 +16,7 @@ import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
 import { GlassSurface, supportsLiquidGlass } from '@/components/glass-surface';
 import { NowPlayingScreen } from '@/components/now-playing-screen';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -199,15 +199,10 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
                   {isBusy ? (
                     <ActivityIndicator size="small" color={theme.text} />
                   ) : (
-                    <SymbolView
-                      name={{
-                        ios: isPlaying ? 'pause.fill' : 'play.fill',
-                        android: isPlaying ? 'pause' : 'play_arrow',
-                        web: isPlaying ? 'pause' : 'play_arrow',
-                      }}
+                    <FilledIcon
+                      name={isPlaying ? 'pause' : 'play'}
                       size={24}
-                      tintColor={theme.text}
-                      fallback={<ThemedText>{isPlaying ? '❚❚' : '▶'}</ThemedText>}
+                      color={theme.text}
                     />
                   )}
                 </Pressable>
@@ -284,14 +279,10 @@ export function DockedMiniPlayer() {
         {isBusy ? (
           <ActivityIndicator size="small" color={theme.text} />
         ) : (
-          <SymbolView
-            name={{
-              ios: isPlaying ? 'pause.fill' : 'play.fill',
-              android: isPlaying ? 'pause' : 'play_arrow',
-              web: isPlaying ? 'pause' : 'play_arrow',
-            }}
+          <FilledIcon
+            name={isPlaying ? 'pause' : 'play'}
             size={inline ? 18 : 22}
-            tintColor={theme.text}
+            color={theme.text}
           />
         )}
       </Pressable>
@@ -309,11 +300,7 @@ export function DockedMiniPlayer() {
             { opacity: queue.hasNext ? 1 : 0.35 },
             pressed && styles.pressed,
           ]}>
-          <SymbolView
-            name={{ ios: 'forward.fill', android: 'skip_next', web: 'skip_next' }}
-            size={22}
-            tintColor={theme.text}
-          />
+          <FilledIcon name="next" size={22} color={theme.text} />
         </Pressable>
       )}
     </Pressable>

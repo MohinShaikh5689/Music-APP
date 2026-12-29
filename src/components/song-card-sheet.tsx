@@ -175,11 +175,15 @@ function SongCard({ request, onClose }: { request: SongCardRequest; onClose: () 
 
             <View style={[styles.credit, { gap: 4 * scale, marginTop: 26 * scale }]}>
               <Text
+                // Part of a picture drawn to scale, which the text has to fit.
+                allowFontScaling={false}
                 numberOfLines={2}
                 style={[styles.title, { fontSize: 24 * scale, lineHeight: 30 * scale }]}>
                 {request.title}
               </Text>
               <Text
+                // Part of a picture drawn to scale, which the text has to fit.
+                allowFontScaling={false}
                 numberOfLines={1}
                 style={[styles.artist, { fontSize: 16 * scale, lineHeight: 21 * scale }]}>
                 {request.artist}
@@ -200,7 +204,7 @@ function SongCard({ request, onClose }: { request: SongCardRequest; onClose: () 
               ))}
             </View>
 
-            <Text style={[styles.mark, { fontSize: 12 * scale, marginTop: 18 * scale }]}>
+            <Text allowFontScaling={false} style={[styles.mark, { fontSize: 12 * scale, marginTop: 18 * scale }]}>
               ♪ Tactus
             </Text>
           </View>

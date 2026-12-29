@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
+  Dimensions,
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
@@ -61,10 +62,11 @@ import {
   removeTrackFromPlaylist,
   setPlaylistImage,
   setPlaylistOrder,
+  subscribeToPlaylistChanges,
 } from '@/lib/playlists';
 
 /** The cover is the centrepiece here, so it takes most of the width. */
-const COVER = 240;
+const COVER = Math.min(240, Math.round(Dimensions.get('window').width * 0.62));
 
 export default function PlaylistPage() {
   const baseTheme = useTheme();
@@ -181,6 +183,15 @@ export default function PlaylistPage() {
     // The connection coming back loads the playlist from the server again, so
     // anything changed on another device replaces the downloaded copy.
   }, [playlistId, reloadToken, noConnection]);
+
+  // A song added to this playlist from the player should appear in it.
+  useEffect(
+    () =>
+      subscribeToPlaylistChanges((changed) => {
+        if (changed === playlistId) setReloadToken((token) => token + 1);
+      }),
+    [playlistId]
+  );
 
   // The page takes its colour from the cover, so it changes with the cover.
   useEffect(() => {

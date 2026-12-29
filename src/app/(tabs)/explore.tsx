@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -11,10 +12,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorBanner } from '@/components/error-banner';
 import { ExploreShelfView, useShelfActions } from '@/components/explore-shelf';
+import { ExploreSpotlight } from '@/components/explore-spotlight';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { MoodCard } from '@/components/mood-card';
 import { OfflineBanner } from '@/components/offline-banner';
 import { SkeletonShelves } from '@/components/skeleton';
+import { PressableScale } from '@/components/pressable-scale';
 import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -30,9 +33,12 @@ import {
   type MoodSection,
 } from '@/lib/music';
 import { isOffline, subscribeToNetwork } from '@/lib/network';
+import { shuffled } from '@/lib/shuffle';
 
 const GUTTER = Spacing.three;
 const GAP = Spacing.two + 4;
+/** Releases turned over in the spotlight; the shelf under it has them all. */
+const SPOTLIGHT_SIZE = 6;
 
 type Row =
   | { key: string; type: 'shelf'; shelf: ExploreShelf }
@@ -90,6 +96,24 @@ export default function ExploreScreen() {
     });
   }, []);
 
+  // The spotlight is dealt afresh with each load, so the tab does not open on
+  // the same cover every time.
+  const spotlight = useMemo(() => {
+    const cards = page?.shelves.find((shelf) => shelf.kind === 'cards');
+    return cards?.kind === 'cards'
+      ? shuffled(cards.items.filter((item) => item.thumbnailUrl)).slice(0, SPOTLIGHT_SIZE)
+      : [];
+  }, [page]);
+  const allMoods = page?.moods.flatMap((section) => section.items) ?? [];
+  const allSongs = page?.shelves.flatMap((shelf) => (shelf.kind === 'songs' ? shelf.items : [])) ?? [];
+
+  const surprise = () => {
+    if (allMoods.length) openMood(shuffled(allMoods)[0]);
+  };
+  const shuffleSongs = () => {
+    if (allSongs.length) actions.playSongs(shuffled(allSongs), 0, 'shuffle-explore');
+  };
+
   // The first shelf leads, then the moods - the reason to open this tab -
   // then everything else.
   const shelves = page?.shelves ?? [];
@@ -114,6 +138,7 @@ export default function ExploreScreen() {
           }
           contentContainerStyle={{ paddingBottom: listBottomPadding }}
           ListHeaderComponent={
+            <>
             <View style={styles.header}>
               <View style={styles.titleRow}>
                 <ThemedText style={styles.title}>Explore</ThemedText>
@@ -122,6 +147,34 @@ export default function ExploreScreen() {
               <OfflineBanner />
               <ErrorBanner message={actions.error ?? loadError} onRetry={loadError ? refresh : undefined} />
             </View>
+              {spotlight.length ? (
+                <ExploreSpotlight
+                  items={spotlight}
+                  width={contentWidth}
+                  onOpen={actions.openCard}
+                />
+              ) : null}
+              {allMoods.length || allSongs.length ? (
+                <View style={styles.quick}>
+                  {allMoods.length ? (
+                    <QuickButton
+                      label="Surprise me"
+                      icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+                      gradient="linear-gradient(120deg, #7C3AED, #DB2777)"
+                      onPress={surprise}
+                    />
+                  ) : null}
+                  {allSongs.length ? (
+                    <QuickButton
+                      label="Shuffle hits"
+                      icon={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+                      gradient="linear-gradient(120deg, #F97316, #E51C36)"
+                      onPress={shuffleSongs}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </>
           }
           ListFooterComponent={page === null && !loadError ? <SkeletonShelves card={148} /> : null}
           initialNumToRender={3}
@@ -153,7 +206,56 @@ export default function ExploreScreen() {
   );
 }
 
+function QuickButton({
+  label,
+  icon,
+  gradient,
+  onPress,
+}: {
+  label: string;
+  icon: React.ComponentProps<typeof SymbolView>['name'];
+  gradient: string;
+  onPress: () => void;
+}) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[styles.quickButton, { experimental_backgroundImage: gradient }]}>
+      <SymbolView name={icon} size={20} tintColor="#FFFFFF" />
+      <ThemedText numberOfLines={1} style={styles.quickLabel}>
+        {label}
+      </ThemedText>
+    </PressableScale>
+  );
+}
+
 const styles = StyleSheet.create({
+  quick: {
+    flexDirection: 'row',
+    gap: GAP,
+    paddingHorizontal: GUTTER,
+    paddingTop: Spacing.three,
+  },
+  quickButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+    height: 52,
+    borderRadius: 16,
+    overflow: 'hidden',
+    paddingHorizontal: Spacing.two,
+  },
+  quickLabel: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
   container: {
     flex: 1,
   },
