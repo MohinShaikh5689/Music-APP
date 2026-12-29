@@ -10,6 +10,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -47,7 +48,7 @@ import { averageArtworkColor } from '@/lib/artwork-color';
 import { relativeTime } from '@/lib/relative-time';
 import type { TrackSummary } from '@/lib/music';
 import { useAuth } from '@/lib/auth';
-import { suggestCoverUrl } from '@/lib/cover-suggest';
+import { suggestCovers } from '@/lib/cover-suggest';
 import { getLikedPlaylistId, refreshLikes } from '@/lib/likes';
 import { isOffline, subscribeToNetwork } from '@/lib/network';
 import { openTrackArtist } from '@/lib/open-artist';
@@ -86,9 +87,8 @@ export default function PlaylistPage() {
   const [draftUrl, setDraftUrl] = useState('');
   const [savingImage, setSavingImage] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
-  // Bumped on each press so asking again gives a different picture rather than
-  // the same one back.
-  const [suggestionNonce, setSuggestionNonce] = useState(0);
+  /** Covers found for this playlist's name, to tap rather than to type. */
+  const [covers, setCovers] = useState<string[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
   const [createdAt, setCreatedAt] = useState<string | undefined>(undefined);
   const [tint, setTint] = useState<string | null>(null);
@@ -704,7 +704,7 @@ export default function PlaylistPage() {
             <ThemedText style={styles.dialogTitle}>Cover image</ThemedText>
             {/* A link, not an upload: there is no storage bucket behind this. */}
             <ThemedText type="small" themeColor="textSecondary">
-              Paste a link to an image file. Leave it empty to remove the cover.
+              Pick a cover below, or paste a link to an image. Leave it empty to remove the cover.
             </ThemedText>
             {imageError ? (
               <ThemedText type="small" style={{ color: theme.danger }}>
@@ -712,20 +712,55 @@ export default function PlaylistPage() {
               </ThemedText>
             ) : null}
 
-            {/* Fills the field rather than saving outright: the link is still
-                checked and still confirmed, and the picture is a stranger's
-                photograph matched on a word, so it is worth a second look. */}
+            {/* A tap fills the field rather than saving outright, so it can be
+                changed until Save. */}
+            {covers.length ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={styles.coverPicker}
+                contentContainerStyle={styles.coverPickerRow}>
+                {covers.map((url, index) => {
+                  const selected = url === draftUrl;
+                  return (
+                    <Pressable
+                      key={url}
+                      onPress={() => {
+                        setImageError(null);
+                        setDraftUrl(url);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Cover ${index + 1}`}
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.coverOption,
+                        { borderColor: selected ? theme.accent : 'transparent' },
+                      ]}>
+                      <Image
+                        source={{ uri: url }}
+                        contentFit="cover"
+                        transition={180}
+                        style={[
+                          styles.coverOptionArt,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : (
             <Pressable
               onPress={async () => {
                 setSuggesting(true);
                 setImageError(null);
                 try {
                   const name = params.name ?? '';
-                  setDraftUrl(await suggestCoverUrl(name, suggestionNonce));
-                  setSuggestionNonce((nonce) => nonce + 1);
+                  setCovers(await suggestCovers(name, tracks ?? []));
                 } catch (err) {
                   setImageError(
-                    friendlyError(err, 'Could not find a picture for that name')
+                    friendlyError(err, 'Could not find a cover for that name')
                   );
                 } finally {
                   setSuggesting(false);
@@ -748,11 +783,12 @@ export default function PlaylistPage() {
                     fallback={<ThemedText style={{ color: theme.accent }}>✦</ThemedText>}
                   />
                   <ThemedText type="smallBold" style={{ color: theme.accent }}>
-                    {suggestionNonce ? 'Try another picture' : 'Find one from the name'}
+                    Find covers
                   </ThemedText>
                 </>
               )}
             </Pressable>
+            )}
             {/* The field's own fill is the glass. A TextInput cannot be one
                 itself - the effect is a view, and the text has to sit on top
                 of it - so the glass is the frame and the input inside it is
@@ -958,6 +994,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     height: 44,
     fontSize: 16,
+  },
+  coverPicker: {
+    // To the dialog's edges, so the row reads as running past them.
+    marginHorizontal: -Spacing.three,
+    flexGrow: 0,
+  },
+  coverPickerRow: {
+    gap: Spacing.one,
+    paddingHorizontal: Spacing.three - 3,
+  },
+  coverOption: {
+    borderWidth: 3,
+    borderRadius: 15,
+  },
+  coverOptionArt: {
+    width: 96,
+    height: 96,
+    borderRadius: 12,
   },
   suggestButton: {
     flexDirection: 'row',
