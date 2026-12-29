@@ -27,7 +27,7 @@ import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { friendlyError, playbackErrorText } from '@/lib/friendly-error';
 import { artworkUrl, FULL_ART_PX, THUMB_ART_PX } from '@/lib/artwork';
@@ -512,6 +512,7 @@ onPress={() => onSelectTrack(item, index, results)}
               fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
             />
             <TextInput
+              maxFontSizeMultiplier={MaxFontScale}
               value={query}
               onChangeText={setQuery}
               onSubmitEditing={() => runSearch()}

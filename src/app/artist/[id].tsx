@@ -946,7 +946,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.two,
     borderRadius: 999,
-    minWidth: 180,
+    // Gives way on a narrow screen, where the row would run off both edges.
+    width: 180,
+    flexShrink: 1,
     height: 52,
   },
   playLabel: {

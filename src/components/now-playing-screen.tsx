@@ -134,6 +134,9 @@ const SWIPE_DIM = 0.4;
  */
 const MATERIAL = Platform.OS === 'android';
 
+/** Below this window height, Android's transport controls take a smaller size. */
+const SHORT_SCREEN = 720;
+
 /**
  * Material's own touch feedback, which replaces dimming on Android.
  *
@@ -249,6 +252,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
   const { width, height } = useWindowDimensions();
+  const short = MATERIAL && height < SHORT_SCREEN;
   const insets = useSafeAreaInsets();
   const outputRoute = useSyncExternalStore(subscribeToOutputRoute, getOutputRoute, getOutputRoute);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
@@ -860,7 +864,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         top bar - so it becomes one there. Both still answer the
                         downward drag, which is the gesture either way. */}
                     {MATERIAL ? (
-                      <View style={styles.topBar}>
+                      <View style={[styles.topBar, short && styles.topBarShort]}>
                         <Pressable
                           onPress={onClose}
                           accessibilityLabel="Close now playing"
@@ -1257,7 +1261,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   </View>
                 </View>
 
-                <View style={styles.controls}>
+                <View style={[styles.controls, short && styles.controlsShort]}>
                   <Pressable
                     onPress={() => skipToPreviousTrack().catch(() => {})}
                     hitSlop={16}
@@ -1265,6 +1269,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                     style={({ pressed }) => [
                       MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
+                      short && styles.tonalButtonShort,
                       !queue.hasPrevious && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
@@ -1297,6 +1302,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     style={({ pressed }) => [
                       styles.playButton,
                       MATERIAL && [styles.playButtonFilled, { backgroundColor: theme.accent }],
+                      short && styles.playButtonShort,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
                     {isBusy ? (
@@ -1324,6 +1330,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                     style={({ pressed }) => [
                       MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
+                      short && styles.tonalButtonShort,
                       !queue.hasNext && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
@@ -1826,6 +1833,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  // For short Android screens, where the full sizes leave the cover no room.
+  topBarShort: {
+    height: 48,
+  },
+  controlsShort: {
+    paddingVertical: Spacing.two,
+  },
+  playButtonShort: {
+    width: 64,
+    height: 64,
+    borderRadius: 22,
+  },
+  tonalButtonShort: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
   },
   glyphFallback: {
     fontSize: 28,

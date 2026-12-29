@@ -23,7 +23,7 @@ import { PressableScale } from '@/components/pressable-scale';
 import { ProfileButton } from '@/components/profile-button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { useDownloads } from '@/hooks/use-downloads';
 import { playlistDownloadState } from '@/lib/downloads';
@@ -368,6 +368,7 @@ export default function LibraryScreen() {
                 tintColor={theme.textSecondary}
               />
               <TextInput
+                maxFontSizeMultiplier={MaxFontScale}
                 value={name}
                 onChangeText={setName}
                 onSubmitEditing={onCreate}

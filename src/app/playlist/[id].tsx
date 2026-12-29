@@ -25,7 +25,7 @@ import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
 import { useDownloads } from '@/hooks/use-downloads';
 import { ThemeOverride, useTheme } from '@/hooks/use-theme';
 import { pagePalette } from '@/lib/player-palette';
@@ -589,6 +589,7 @@ export default function PlaylistPage() {
             fallback={<ThemedText themeColor="textSecondary">⌕</ThemedText>}
           />
           <TextInput
+            maxFontSizeMultiplier={MaxFontScale}
             value={filter}
             onChangeText={setFilter}
             placeholder="Find in playlist"
@@ -751,6 +752,7 @@ export default function PlaylistPage() {
                 left transparent. */}
             <GlassSurface style={styles.dialogField}>
               <TextInput
+                maxFontSizeMultiplier={MaxFontScale}
                 value={draftUrl}
                 onChangeText={setDraftUrl}
                 onSubmitEditing={onSaveImage}
@@ -902,7 +904,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.two,
     borderRadius: 999,
-    minWidth: 180,
+    // Gives way on a narrow screen, where the row would run off both edges.
+    width: 180,
+    flexShrink: 1,
     height: 52,
   },
   playLabel: {

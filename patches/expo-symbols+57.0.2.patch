@@ -1,0 +1,19 @@
+diff --git a/node_modules/expo-symbols/build/SymbolView.js b/node_modules/expo-symbols/build/SymbolView.js
+index 6b352b5..41877cf 100644
+--- a/node_modules/expo-symbols/build/SymbolView.js
++++ b/node_modules/expo-symbols/build/SymbolView.js
+@@ -32,11 +32,12 @@ export function SymbolView(props) {
+     if (!loaded) {
+         return _jsx(View, { style: style });
+     }
+-    return (_jsx(View, { style: style, children: _jsx(Text, { style: {
++    return (_jsx(View, { style: style, children: _jsx(Text, { allowFontScaling: false, style: {
+                 fontFamily: font.name,
+                 color: props.tintColor ?? DEFAULT_SYMBOL_COLOR,
+                 fontSize: size,
+                 lineHeight: size,
++                includeFontPadding: false,
+             }, children: androidSymbolToString(name) }) }));
+ }
+ //# sourceMappingURL=SymbolView.js.map
+\ No newline at end of file

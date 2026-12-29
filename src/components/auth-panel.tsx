@@ -22,7 +22,7 @@ import { GlassSurface } from '@/components/glass-surface';
 import { PressableScale } from '@/components/pressable-scale';
 import { ripple } from '@/lib/ripple';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { MaxFontScale, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
 import { selectionFeedback, tapFeedback } from '@/lib/haptics';
@@ -151,6 +151,7 @@ export function AuthPanel() {
             fallback={<ThemedText themeColor="textSecondary">@</ThemedText>}
           />
           <TextInput
+            maxFontSizeMultiplier={MaxFontScale}
             value={email}
             onChangeText={setEmail}
             onFocus={() => setFocused('email')}
@@ -179,6 +180,7 @@ export function AuthPanel() {
             fallback={<ThemedText themeColor="textSecondary">*</ThemedText>}
           />
           <TextInput
+            maxFontSizeMultiplier={MaxFontScale}
             ref={passwordRef}
             value={password}
             onChangeText={setPassword}
