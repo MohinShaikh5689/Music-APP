@@ -26,6 +26,7 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ripple } from '@/lib/ripple';
 import { BackButton } from '@/components/back-button';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -347,12 +348,7 @@ export default function ArtistPage() {
             { backgroundColor: theme.text, opacity: albumTracks?.length ? 1 : 0.4 },
             pressed && styles.pressed,
           ]}>
-          <SymbolView
-            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-            size={20}
-            tintColor={theme.background}
-            fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
-          />
+          <FilledIcon name="play" size={22} color={theme.background} />
           <ThemedText style={[styles.playLabel, { color: theme.background }]}>Play</ThemedText>
         </Pressable>
 
@@ -548,16 +544,7 @@ onPress={() => onSelectTrack(item, index, albumTracks ?? [item])}
                 { backgroundColor: theme.text },
                 pressed && styles.pressed,
               ]}>
-              <SymbolView
-                name={{
-                  ios: 'play.fill',
-                  android: 'play_arrow',
-                  web: 'play_arrow',
-                }}
-                size={34}
-                tintColor={theme.background}
-                fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
-              />
+              <FilledIcon name="play" size={36} color={theme.background} />
             </Pressable>
 
             <Pressable

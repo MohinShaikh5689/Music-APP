@@ -13,6 +13,7 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ripple } from '@/lib/ripple';
 import { BackButton } from '@/components/back-button';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -274,14 +275,13 @@ export default function AlbumPage() {
               { backgroundColor: theme.accent, opacity: tracks?.length ? 1 : 0.4 },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-              size={30}
+            <FilledIcon
+              name="play"
+              size={34}
               // The colour made to sit on the accent: white on the app's red,
               // the page's deep shade on a page's pale tint - fixed white
               // vanished there once the cover's colour came in.
-              tintColor={theme.accentText}
-              fallback={<ThemedText style={{ color: theme.accentText }}>▶</ThemedText>}
+              color={theme.accentText}
             />
           </Pressable>
 

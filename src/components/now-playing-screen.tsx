@@ -141,6 +141,10 @@ const LIKED_COLOUR = '#FF4A6B';
 
 /** Below this window height, Android's transport controls take a smaller size. */
 const SHORT_SCREEN = 720;
+/** And below this width, for the same reason sideways. */
+const NARROW_SCREEN = 350;
+/** How long the name of a changed mode stays up between the two times. */
+const MODE_NOTE_MS = 1800;
 
 /**
  * Material's own touch feedback, which replaces dimming on Android.
@@ -256,9 +260,26 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
   // Rebuilt only when what is on disk changes, not on every progress tick.
   const downloadedIds = useMemo(() => new Set(Object.keys(downloads.tracks)), [downloads.tracks]);
   const playbackState = usePlaybackState();
+  /** "Looping this song", said for a moment as the mode changes. */
+  const [modeNote, setModeNote] = useState<string | null>(null);
+  const modeNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showModeNote = (note: string) => {
+    setModeNote(note);
+    if (modeNoteTimer.current) clearTimeout(modeNoteTimer.current);
+    modeNoteTimer.current = setTimeout(() => setModeNote(null), MODE_NOTE_MS);
+  };
+  useEffect(
+    () => () => {
+      if (modeNoteTimer.current) clearTimeout(modeNoteTimer.current);
+    },
+    []
+  );
   const [likeFailedFor, setLikeFailedFor] = useState<string | null>(null);
   const { width, height } = useWindowDimensions();
   const short = MATERIAL && height < SHORT_SCREEN;
+  // Five controls share the transport row, so a narrow screen needs the
+  // smaller sizes as much as a short one does.
+  const tight = MATERIAL && (short || width < NARROW_SCREEN);
   const insets = useSafeAreaInsets();
   const outputRoute = useSyncExternalStore(subscribeToOutputRoute, getOutputRoute, getOutputRoute);
   const queue = useSyncExternalStore(subscribeToQueue, getQueueSnapshot, getQueueSnapshot);
@@ -1081,8 +1102,8 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                         style={styles.panel}
                         entering={FadeIn.duration(240)}
                         exiting={FadeOut.duration(160)}>
-                        {/* Shuffle and repeat live with the queue they change,
-                            as in Apple Music, rather than under the artwork. */}
+                        {/* The same two modes as the transport row, larger and
+                            next to the queue they change. */}
                         <View style={styles.queueHeader}>
                           <ThemedText style={styles.queueTitle}>Playing Next</ThemedText>
                           <View style={styles.queueToggles}>
@@ -1163,7 +1184,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                               style={({ pressed }) => [styles.artistRow, pressed && styles.pressed]}>
                               <ThemedText
                                 style={styles.trackArtist}
-                                themeColor="accent"
+                                themeColor={MATERIAL ? 'textSecondary' : 'accent'}
                                 numberOfLines={1}>
                                 {artist ?? ''}
                               </ThemedText>
@@ -1306,6 +1327,17 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     <ThemedText type="small" themeColor="textSecondary">
                       {formatDuration(shownPosition) ?? '0:00'}
                     </ThemedText>
+                    {modeNote ? (
+                      <Animated.View
+                        key={modeNote}
+                        entering={FadeIn.duration(160)}
+                        exiting={FadeOut.duration(160)}
+                        accessibilityLiveRegion="polite">
+                        <ThemedText type="smallBold" numberOfLines={1}>
+                          {modeNote}
+                        </ThemedText>
+                      </Animated.View>
+                    ) : null}
                     <Pressable
                       onPress={() => setShowTotal((current) => !current)}
                       hitSlop={12}
@@ -1323,6 +1355,16 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                 </View>
 
                 <View style={[styles.controls, short && styles.controlsShort]}>
+                  <ModeButton
+                    symbol={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
+                    active={queue.shuffle}
+                    label={queue.shuffle ? 'Shuffle on' : 'Shuffle off'}
+                    onPress={() => {
+                      showModeNote(queue.shuffle ? 'Shuffle off' : 'Shuffle on');
+                      toggleShuffle();
+                    }}
+                  />
+
                   <Pressable
                     onPress={() => skipToPreviousTrack().catch(() => {})}
                     hitSlop={16}
@@ -1330,7 +1372,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                     style={({ pressed }) => [
                       MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
-                      short && styles.tonalButtonShort,
+                      tight && styles.tonalButtonShort,
                       !queue.hasPrevious && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
@@ -1351,7 +1393,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     style={({ pressed }) => [
                       styles.playButton,
                       MATERIAL && [styles.playButtonFilled, { backgroundColor: theme.accent }],
-                      short && styles.playButtonShort,
+                      tight && styles.playButtonShort,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
                     {isBusy ? (
@@ -1372,21 +1414,51 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
                     style={({ pressed }) => [
                       MATERIAL && [styles.tonalButton, { backgroundColor: theme.backgroundElement }],
-                      short && styles.tonalButtonShort,
+                      tight && styles.tonalButtonShort,
                       !queue.hasNext && styles.controlDisabled,
                       pressed && !MATERIAL && styles.pressed,
                     ]}>
                     <FilledIcon name="next" size={30} color={theme.text} />
                   </Pressable>
+
+                  {/* Off, the whole queue, this one song, and round again. */}
+                  <ModeButton
+                    symbol={
+                      queue.repeat === 'one'
+                        ? { ios: 'repeat.1', android: 'repeat_one', web: 'repeat_one' }
+                        : { ios: 'repeat', android: 'repeat', web: 'repeat' }
+                    }
+                    active={queue.repeat !== 'off'}
+                    label={
+                      queue.repeat === 'one'
+                        ? 'Looping this song'
+                        : queue.repeat === 'queue'
+                          ? 'Repeating the queue'
+                          : 'Repeat off'
+                    }
+                    onPress={() => {
+                      showModeNote(
+                        queue.repeat === 'off'
+                          ? 'Repeating the queue'
+                          : queue.repeat === 'queue'
+                            ? 'Looping this song'
+                            : 'Repeat off'
+                      );
+                      cycleRepeat();
+                    }}
+                  />
                 </View>
 
                 {/* The device's output volume, not a gain on our own player: this is
                     the same level the hardware buttons and Control Centre move, and
                     it follows them while the screen is open. */}
+                {/* Given up on a short Android screen, where the phone's own
+                    volume keys do the same and the cover needs the room. */}
+                {short ? null : (
                 <View style={styles.volumeRow}>
                   <SymbolView
                     name={{ ios: 'speaker.fill', android: 'volume_mute', web: 'volume_mute' }}
-                    size={14}
+                    size={MATERIAL ? 18 : 14}
                     tintColor={theme.textSecondary}
                     fallback={
                       <ThemedText type="small" themeColor="textSecondary">
@@ -1403,7 +1475,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                   </View>
                   <SymbolView
                     name={{ ios: 'speaker.wave.3.fill', android: 'volume_up', web: 'volume_up' }}
-                    size={14}
+                    size={MATERIAL ? 18 : 14}
                     tintColor={theme.textSecondary}
                     fallback={
                       <ThemedText type="small" themeColor="textSecondary">
@@ -1412,6 +1484,7 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                     }
                   />
                 </View>
+                )}
 
                 {/* Plain glyphs rather than buttons: these switch what the panel above
                     shows, they don't perform an action. Lyrics only appears when the
@@ -1449,10 +1522,15 @@ function PlayerSheet({ visible, onClose }: NowPlayingScreenProps) {
                       disabled={!canPickOutput()}
                       hitSlop={12}
                       accessibilityLabel={`Playing on ${outputRoute.name}. Choose where to play`}
-                      style={({ pressed }) => [styles.routeButton, pressed && styles.pressed]}>
+                      android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+                      style={({ pressed }) => [
+                        styles.routeButton,
+                        MATERIAL && [styles.routePill, { backgroundColor: theme.backgroundElement }],
+                        pressed && !MATERIAL && styles.pressed,
+                      ]}>
                       <SymbolView
                         name={routeSymbol(outputRoute.kind)}
-                        size={24}
+                        size={MATERIAL ? 20 : 24}
                         tintColor={isPrivateListening(outputRoute) ? theme.accent : theme.textSecondary}
                         fallback={<ThemedText themeColor="textSecondary">🎧</ThemedText>}
                       />
@@ -1584,6 +1662,48 @@ function routeSymbol(kind: OutputKind): SymbolName {
 }
 
 /** One of the pills above the queue: tinted while it is on. */
+/**
+ * Shuffle or repeat beside the transport. On is a filled circle rather than a
+ * change of colour alone: in this screen's whites the two states of a bare
+ * glyph are nearly the same.
+ */
+function ModeButton({
+  symbol,
+  active,
+  label,
+  onPress,
+}: {
+  symbol: SymbolName;
+  active: boolean;
+  label: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={() => {
+        selectionFeedback();
+        onPress();
+      }}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      android_ripple={MATERIAL ? RIPPLE_BOUNDED : undefined}
+      style={({ pressed }) => [
+        styles.modeButton,
+        active && { backgroundColor: theme.backgroundSelected },
+        pressed && !MATERIAL && styles.pressed,
+      ]}>
+      <SymbolView
+        name={symbol}
+        size={24}
+        tintColor={active ? theme.text : theme.textSecondary}
+      />
+    </Pressable>
+  );
+}
+
 function QueueToggle({
   active,
   onPress,
@@ -1669,9 +1789,20 @@ const styles = StyleSheet.create({
     gap: 2,
     maxWidth: 140,
   },
+  // In line with the glyphs beside it on Android; stacked, its label pushed
+  // the icon out of line with the rest of the row.
+  routePill: {
+    flexDirection: 'row',
+    gap: Spacing.one + 2,
+    height: 40,
+    borderRadius: 20,
+    paddingHorizontal: Spacing.three - 2,
+    overflow: 'hidden',
+  },
   routeName: {
-    fontSize: 11,
-    lineHeight: 14,
+    flexShrink: 1,
+    fontSize: MATERIAL ? 13 : 11,
+    lineHeight: MATERIAL ? 18 : 14,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1753,8 +1884,8 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two,
   },
   trackTitle: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: MATERIAL ? 24 : 22,
+    lineHeight: MATERIAL ? 30 : 28,
     fontWeight: '700',
   },
   artistRow: {
@@ -1763,8 +1894,9 @@ const styles = StyleSheet.create({
     gap: Spacing.one,
   },
   trackArtist: {
-    fontSize: 20,
-    lineHeight: 26,
+    // Well under the title on Android, where both are white.
+    fontSize: MATERIAL ? 16 : 20,
+    lineHeight: MATERIAL ? 22 : 26,
     fontWeight: '500',
     // Shrinks before the chevron does, so a long name truncates rather than
     // pushing the arrow off the screen.
@@ -1823,10 +1955,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: -Spacing.one,
   },
+  modeButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
+    // Shuffle and repeat to the edges, in line with the bar above them.
+    justifyContent: 'space-between',
     paddingVertical: Spacing.three,
   },
   topBar: {

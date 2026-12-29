@@ -9,6 +9,7 @@ import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { PressableScale } from '@/components/pressable-scale';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { BackButton } from '@/components/back-button';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
@@ -113,11 +114,7 @@ export default function DownloadsPage() {
                 <PressableScale
                   onPress={() => playFrom(tracks, 0)}
                   style={[styles.button, { backgroundColor: theme.accent }]}>
-                  <SymbolView
-                    name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-                    size={16}
-                    tintColor={theme.accentText}
-                  />
+                  <FilledIcon name="play" size={18} color={theme.accentText} />
                   <ThemedText type="smallBold" style={{ color: theme.accentText }}>
                     Play
                   </ThemedText>

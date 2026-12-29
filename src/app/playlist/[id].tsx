@@ -24,6 +24,7 @@ import { GlassSurface } from '@/components/glass-surface';
 import { ProgressRing } from '@/components/progress-ring';
 import { TrackActionsSheet, type TrackAction } from '@/components/track-actions-sheet';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
@@ -521,12 +522,7 @@ export default function PlaylistPage() {
             { backgroundColor: theme.text, opacity: tracks?.length ? 1 : 0.4 },
             pressed && styles.pressed,
           ]}>
-          <SymbolView
-            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-            size={20}
-            tintColor={theme.background}
-            fallback={<ThemedText style={{ color: theme.background }}>▶</ThemedText>}
-          />
+          <FilledIcon name="play" size={22} color={theme.background} />
           <ThemedText style={[styles.playLabel, { color: theme.background }]}>Play</ThemedText>
         </Pressable>
 

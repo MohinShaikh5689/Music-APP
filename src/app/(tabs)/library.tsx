@@ -21,6 +21,7 @@ import { PlaylistImportSheet } from '@/components/playlist-import-sheet';
 import { ProgressRing } from '@/components/progress-ring';
 import { PressableScale } from '@/components/pressable-scale';
 import { ProfileButton } from '@/components/profile-button';
+import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, MaxFontScale, Spacing } from '@/constants/theme';
@@ -186,7 +187,7 @@ export default function LibraryScreen() {
                 <QuickTile
                   title="Liked Songs"
                   detail={likedCount === 1 ? '1 song' : `${likedCount} songs`}
-                  icon={{ ios: 'heart.fill', android: 'favorite', web: 'favorite' }}
+                  icon="heart"
                   gradient="linear-gradient(135deg, #FF4A63, #B3122B)"
                   base="#D41E3A"
                   disabled={!likedId}
@@ -476,7 +477,7 @@ function QuickTile({
 }: {
   title: string;
   detail: string;
-  icon: SymbolViewProps['name'];
+  icon: SymbolViewProps['name'] | 'heart';
   gradient: string;
   base: string;
   onPress: () => void;
@@ -494,7 +495,11 @@ function QuickTile({
         { backgroundColor: base, experimental_backgroundImage: gradient, opacity: disabled ? 0.6 : 1 },
       ]}>
       <View style={styles.tileIcon}>
-        <SymbolView name={icon} size={20} tintColor="#FFFFFF" />
+        {icon === 'heart' ? (
+          <FilledIcon name="heart" size={20} color="#FFFFFF" />
+        ) : (
+          <SymbolView name={icon} size={20} tintColor="#FFFFFF" />
+        )}
       </View>
       <View>
         <ThemedText style={styles.tileTitle}>{title}</ThemedText>

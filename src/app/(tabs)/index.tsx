@@ -23,6 +23,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ArtistPickerSheet } from '@/components/artist-picker-sheet';
+import { DailyMixCard } from '@/components/daily-mix-card';
 import { MiniPlayer, useListBottomPadding } from '@/components/mini-player';
 import { OfflineBanner } from '@/components/offline-banner';
 import { PressableScale } from '@/components/pressable-scale';
@@ -55,6 +56,7 @@ import { playTrack, setupPlayer } from '@/lib/player';
 import { shuffled } from '@/lib/shuffle';
 
 const CARD = Math.min(148, Math.round(Dimensions.get('window').width * 0.4));
+const ART_RADIUS = 12;
 /** The cover on a playlist tile, which sets the tile's height too. */
 const TILE_ART = 56;
 /** Each shelf is an artist page fetch, so the home page does not open twenty. */
@@ -367,10 +369,17 @@ export default function HomeScreen() {
 
   // A description of a shelf rather than the shelf itself: these are handed
   // to a list now, which decides which of them are worth building at all.
-  const shelf = (key: string, title: string, children: React.ReactNode) => ({
+  const shelf = (
+    key: string,
+    title: string,
+    children: React.ReactNode,
+    /** Drawn over the shelf in place of its title. */
+    lead?: React.ReactNode
+  ) => ({
     key,
     title,
     children,
+    lead,
   });
 
   // Everything above the shelves, which is a fixed amount of page however many
@@ -384,7 +393,13 @@ export default function HomeScreen() {
           <ThemedText type="smallBold" themeColor="textSecondary" style={styles.dateLine}>
             {todayLabel()}
           </ThemedText>
-          <ThemedText style={styles.title} numberOfLines={1}>
+          {/* Shrinks to fit: it shares the line with two buttons, and cut
+              short it reads "Good aftern...". */}
+          <ThemedText
+            style={styles.title}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}>
             {greeting()}
           </ThemedText>
         </View>
@@ -520,7 +535,12 @@ export default function HomeScreen() {
               track.artist,
               () => play(dailyMix, index, `daily-${track.videoId}`)
             )
-          )
+          ),
+          <DailyMixCard
+            tracks={dailyMix}
+            busy={openingId === 'daily-mix'}
+            onPlay={() => play(dailyMix, 0, 'daily-mix')}
+          />
         )
       : null,
     recent.length
@@ -627,7 +647,7 @@ export default function HomeScreen() {
           windowSize={7}
           renderItem={({ item }) => (
             <View style={styles.shelf}>
-              <ThemedText style={styles.shelfTitle}>{item.title}</ThemedText>
+              {item.lead ?? <ThemedText style={styles.shelfTitle}>{item.title}</ThemedText>}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -670,12 +690,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.three,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
   },
   title: {
-    fontSize: 32,
+    fontSize: Dimensions.get('window').width < 380 ? 28 : 32,
     letterSpacing: -0.8,
     lineHeight: 40,
     fontWeight: '700',
@@ -741,7 +762,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.six,
   },
   shelf: {
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.four,
   },
   shelfTitle: {
     fontSize: 22,
@@ -762,7 +783,7 @@ const styles = StyleSheet.create({
   art: {
     width: CARD,
     height: CARD,
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
     marginBottom: Spacing.one,
   },
   artRound: {
@@ -777,7 +798,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#00000066',
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
   },
   cardTitle: {
     fontWeight: '600',

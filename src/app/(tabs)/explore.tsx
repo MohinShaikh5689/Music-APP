@@ -161,6 +161,7 @@ export default function ExploreScreen() {
                       label="Surprise me"
                       icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
                       gradient="linear-gradient(120deg, #7C3AED, #DB2777)"
+                      base="#A83089"
                       onPress={surprise}
                     />
                   ) : null}
@@ -168,7 +169,8 @@ export default function ExploreScreen() {
                     <QuickButton
                       label="Shuffle hits"
                       icon={{ ios: 'shuffle', android: 'shuffle', web: 'shuffle' }}
-                      gradient="linear-gradient(120deg, #F97316, #E51C36)"
+                      gradient="linear-gradient(120deg, #D9480F, #E51C36)"
+                      base="#DC2F26"
                       onPress={shuffleSongs}
                     />
                   ) : null}
@@ -210,11 +212,14 @@ function QuickButton({
   label,
   icon,
   gradient,
+  base,
   onPress,
 }: {
   label: string;
   icon: React.ComponentProps<typeof SymbolView>['name'];
   gradient: string;
+  /** Under the gradient, so the label never sits on the bare page. */
+  base: string;
   onPress: () => void;
 }) {
   return (
@@ -222,7 +227,10 @@ function QuickButton({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={[styles.quickButton, { experimental_backgroundImage: gradient }]}>
+      style={[
+        styles.quickButton,
+        { backgroundColor: base, experimental_backgroundImage: gradient },
+      ]}>
       <SymbolView name={icon} size={20} tintColor="#FFFFFF" />
       <ThemedText numberOfLines={1} style={styles.quickLabel}>
         {label}

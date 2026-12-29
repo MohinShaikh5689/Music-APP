@@ -19,6 +19,7 @@ import { playTrack } from '@/lib/player';
 
 const CARD = 148;
 const ARTIST = 112;
+const ART_RADIUS = 12;
 const SONG_ART = 48;
 /** Songs stacked per column, as Apple Music's chart shelves are. */
 const SONGS_PER_COLUMN = 4;
@@ -250,7 +251,7 @@ const styles = StyleSheet.create({
   art: {
     width: CARD,
     height: CARD,
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
     marginBottom: Spacing.one,
   },
   artBusy: {
@@ -262,7 +263,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#00000066',
-    borderRadius: Spacing.two,
+    borderRadius: ART_RADIUS,
   },
   cardTitle: {
     fontWeight: '600',

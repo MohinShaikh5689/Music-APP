@@ -9,7 +9,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Dimensions, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   measure,
@@ -27,6 +27,7 @@ import Animated, {
 import { ProgressRing } from '@/components/progress-ring';
 import { SwipeToQueue } from '@/components/swipe-to-queue';
 import { ThemedText } from '@/components/themed-text';
+import { MATERIAL, ripple } from '@/lib/ripple';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
@@ -35,6 +36,7 @@ import { selectionFeedback, tapFeedback } from '@/lib/haptics';
 import type { TrackSummary } from '@/lib/music';
 
 const ART = 52;
+const NARROW = Dimensions.get('window').width < 380;
 /** Every row is this tall, which is what makes the drag arithmetic possible. */
 export const ROW_HEIGHT = ART + Spacing.two * 2;
 /** Held this long before a drag starts, so a tap still plays the song. */
@@ -498,7 +500,12 @@ const Row = memo(function Row({
         <SwipeToQueue track={track} enabled={swipeToQueue}>
           <Pressable
             onPress={() => onPlay(index)}
-            style={({ pressed }) => [styles.row, dimmed && styles.dimmed, pressed && styles.pressed]}>
+            android_ripple={ripple(theme.text + '1F')}
+            style={({ pressed }) => [
+              styles.row,
+              dimmed && styles.dimmed,
+              pressed && !MATERIAL && styles.pressed,
+            ]}>
             <Image
               transition={180}
               source={{ uri: artworkUrl(track.thumbnailUrl, THUMB_ART_PX) }}
@@ -549,7 +556,9 @@ const Row = memo(function Row({
                 fallback={<ThemedText style={{ color: theme.accent }}>▶</ThemedText>}
               />
             )}
-            {formatDuration(track.durationSeconds) ? (
+            {/* Left out on a small phone when the row also carries a grip and a
+                menu: between the three, the song's own name was cut short. */}
+            {!(reorderable && NARROW) && formatDuration(track.durationSeconds) ? (
               <ThemedText type="small" themeColor="textSecondary">
                 {formatDuration(track.durationSeconds)}
               </ThemedText>
@@ -620,7 +629,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 16,
     lineHeight: 21,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   pressed: {
     opacity: 0.6,

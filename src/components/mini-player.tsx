@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -19,7 +19,9 @@ import { NowPlayingScreen } from '@/components/now-playing-screen';
 import { FilledIcon } from '@/components/filled-icon';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { ThemeOverride, useTheme } from '@/hooks/use-theme';
+import { averageArtworkColor } from '@/lib/artwork-color';
+import { playerPalette } from '@/lib/player-palette';
 import { lightFeedback } from '@/lib/haptics';
 import { openNowPlaying } from '@/lib/now-playing-visibility';
 import { artworkUrl, THUMB_ART_PX } from '@/lib/artwork';
@@ -89,7 +91,7 @@ export function useListBottomPadding(hasTabBar = true): number {
  * which it is.
  */
 export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
-  const theme = useTheme();
+  const baseTheme = useTheme();
   const clearance = useTabClearance(hasTabBar);
   const [playerVisible, setPlayerVisible] = useState(false);
   const playbackState = usePlaybackState();
@@ -152,12 +154,31 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
     opacity: 1 - Math.min(Math.abs(swipeX.value) / SWIPE_TRAVEL, 1) * 0.6,
   }));
 
+  // Android has no glass to pick up the page's colours, and a flat grey bar in
+  // its place. It takes the cover's own colour instead, as the player it opens.
+  const cover = artworkUrl(track?.thumbnailUrl, THUMB_ART_PX);
+  const [tintFor, setTintFor] = useState<{ cover: string; colour: string | null } | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !cover) return;
+    let cancelled = false;
+    averageArtworkColor(cover).then((colour) => {
+      if (!cancelled) setTintFor({ cover, colour });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cover]);
+  const colour = tintFor?.cover === cover ? tintFor?.colour : null;
+  const palette = useMemo(() => (colour ? playerPalette(colour) : null), [colour]);
+  const theme = palette ?? baseTheme;
+
   if (!track || (DOCKED_MINI_PLAYER && hasTabBar)) return null;
 
   return (
     <>
       <View style={[styles.wrap, { bottom: clearance + MINI_PLAYER_GAP }]}>
-        <GlassSurface style={styles.bar}>
+        <ThemeOverride value={theme}>
+        <GlassSurface style={styles.bar} tintColor={palette?.background}>
           <GestureDetector gesture={trackSwipe}>
             <View collapsable={false}>
               <Pressable
@@ -206,11 +227,28 @@ export function MiniPlayer({ hasTabBar = true }: { hasTabBar?: boolean }) {
                     />
                   )}
                 </Pressable>
+                <Pressable
+                  onPress={() => {
+                    lightFeedback();
+                    skipToNextTrack().catch(() => {});
+                  }}
+                  disabled={!queue.hasNext}
+                  hitSlop={8}
+                  accessibilityLabel="Next"
+                  style={({ pressed }) => [
+                    styles.button,
+                    styles.nextButton,
+                    { opacity: queue.hasNext ? 1 : 0.35 },
+                    pressed && styles.pressed,
+                  ]}>
+                  <FilledIcon name="next" size={24} color={theme.text} />
+                </Pressable>
               </Pressable>
             </View>
           </GestureDetector>
           <MiniProgress knownDuration={track.durationSeconds} />
         </GlassSurface>
+        </ThemeOverride>
       </View>
 
       <NowPlayingScreen visible={playerVisible} onClose={() => setPlayerVisible(false)} />
@@ -393,6 +431,10 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // Closer to play than the bar's own spacing, so the two read as a pair.
+  nextButton: {
+    marginLeft: -Spacing.two,
   },
   pressed: {
     opacity: 0.6,
